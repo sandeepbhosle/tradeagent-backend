@@ -587,55 +587,85 @@ All figures below are USD per media minute, recalculated from the database above
 
 ## 10. Customer segment comparison: 30 segments in seven groups
 
-The user's own list of 30 segments was not included in the material passed to this report. The 30 below are reconstructed from the Phase 1 Segments sheet and this round's research, grouped so that segments sharing a buyer, product and price anchor sit together.
+The 30 segments below are the user's list, grouped so that segments sharing buyers, products and price anchors sit together. Each segment is still assessed by name.
 
-**Priority levels:**
-- **P0:** pursue in the first 90 days.
-- **P1:** pursue in 3–9 months.
-- **P2:** opportunistic.
+**How to read the table.**
+- **Prices** are USD per minute unless stated, and are labelled live or recorded.
+- **Contract size** is shown only where a public document gives it. Otherwise it reads "Not publicly verified" (NPV).
+- **Priority:**
+  - **P0**: first 90 days.
+  - **P1**: 3–9 months.
+  - **P2**: opportunistic.
+- **mSUBS fit** is company-supplied.
 
-| Group | # | Segment | What they buy | Incumbents found | Price anchor (USD/min unless stated) | mSUBS fit today (company-supplied) | Priority |
-|---|---|---|---|---|---|---|---|
-| A. Broadcast | 1 | National TV broadcasters (India) | Live CC into signal, VOD CC, SLA | Planetcast/BroadStream, AI-Media (pitching), Red Bee (UK model) | AI $0.33–0.67 (Aberdeen); human $1.70–2.50 | Indian languages strong; **no 608/708** | P1 (partner POC) |
-| A | 2 | Regional-language TV channels (Telugu, Tamil, etc.) | Same-language captions, archive | No named vendor found | As above | Telugu model (internal 7.1% CER); code-mixed | P1 |
-| A | 3 | News channels / newsrooms | Live captions, transcripts, search | Trint, Digital Nirvana, VoiceInteraction | Trint $52–100/seat | Live editing hold fits news | P1 |
-| A | 4 | Sports broadcasters / rights holders | Live captions, multi-language | Verbit, WiseDV, SyncWords | — | Glossary needed | P2 |
-| A | 5 | FAST / linear OTT channels | Captions in stream (HLS/CMAF) | AI-Media (Lightning), SyncWords | SyncWords $0.375–0.50/output | **No HLS/MediaLive delivery** | P1 |
-| B. OTT & studios | 6 | OTT platforms – back catalogue (India, MIB compliance) | Same-language CC/SDH at volume | ZOO India, PFT, VerboLabs | Netflix conformance ≈$4.50; agency ₹hundreds | SDH/CC, QC, delivery packages | **P0** |
-| B | 7 | OTT platforms – originals | Studio-spec subtitles, TTML/IMSC | Iyuno, ZOO, TransPerfect, Deluxe | $7–10 (NPFP) | No TPN; not NPFP | P1 (via subcontract) |
-| B | 8 | NPFP / PLV vendors (subcontract) | Draft subtitles + QC capacity in Indian languages | Freelancers | ₹110–180 freelance | Strong fit | **P0** |
-| B | 9 | Production houses / post facilities | Transcripts, subtitles, desktop workflow | Simon Says, Trint | $0.25/min | Desktop app | P1 |
-| B | 10 | Localization agencies / LSPs | Batch AI + review, API, white-label | CaptionHub, Smartcat, Matesub | CaptionHub $2.50/min | Review queues, QC | **P0** |
-| C. Live events | 11 | Conference / event organisers | QR multilingual captions | Wordly, KUDO, Interprefy, SyncWords | $0.375–2.50 | QR/browser to confirm | **P0** |
-| C | 12 | AV / event-production companies (channel) | White-label captions for clients | Wordly (Encore, Freeman), KUDO | Reseller discount NPV | Partner programme needed | **P0** |
-| C | 13 | Associations / NGOs | Low-cost event captions | spf.io, Wordly (NGO discount) | spf.io from $199/mo | Live Text | P1 |
-| C | 14 | Faith organisations | Multilingual sermon captions | spf.io, SyncWords, Aberdeen | spf.io $1,200/yr | Indian-language fit | P2 |
-| C | 15 | Webinar / virtual-event platforms (OEM) | Caption API | SyncWords Live API, Wordly APIs | — | API exists | P1 |
-| D. Enterprise | 16 | Corporate town halls / internal comms | Live translated captions | Teams Premium, Zoom, Wordly | ~0 (bundled) | Must beat bundle on Indian languages | P1 |
-| D | 17 | Corporate training / L&D video | VOD subtitles + translation | Rev, Happy Scribe, Maestra | $0.03–0.25 | Studio | P2 |
-| D | 18 | Market research / legal transcription | Transcripts, diarization | Verbit (Take Note), Rev | $1.99 human | Diarization | P2 |
-| E. Public sector | 19 | Municipal councils / public meetings (India) | Live Text, minutes, archive | No commercial vendor found | — | Live Text + editing | **P0** |
-| E | 20 | US councils / counties (ADA Title II) | Live captions in meeting platform | Granicus, CivicPlus, BoxCast, eScribe | AI ≈$1.00; human $2.00 | Needs platform integration | P1 |
-| E | 21 | State legislatures / assemblies | Live transcription + translation | Sansad Bhashini model; AI-Media (NSW) | UK £2–8M/5 yrs | Hybrid fits | P1 |
-| E | 22 | National parliaments | Same | Sansad Bhashini; Red Bee test (UK) | A$5M (AU DPS) | Partner needed | P2 |
-| E | 23 | Courts / tribunals | Live transcripts with human vetting | TERES, Adalat.AI | — | Hybrid fits; incumbents mandated | P2 |
-| E | 24 | Government departments / PSUs / events | Live captions, translation | ENCO (US), none found in India | — | Live Translate | P1 |
-| F. Education | 25 | Universities – accessibility (US) | CART, hybrid, VOD captions | Verbit, 3Play, AI-Media, AST | $0.60–2.25 | Hybrid desk | P1 |
-| F | 26 | Universities / colleges (India) | Lecture captions, Indian languages | None found | — | Fit; procurement unknown | P1 |
-| F | 27 | Edtech / MOOC producers | VOD subtitles in Indian languages | Captiq, Rev, Happy Scribe | ₹1–4; $0.03–0.25 | Studio + translation | P1 |
-| G. Creators, developers, other | 28 | Creators / YouTubers | Cheap captions | Captiq, AutoCap, Kapwing, VEED | ₹1–4; ₹224/mo | Over-specified product | P2 |
-| G | 29 | Developers / SaaS (API) | Streaming + batch ASR | Sarvam, Deepgram, AssemblyAI | ₹0.50/min; $0.0025–0.0077 | Own Telugu/code-mixed model | P1 |
-| G | 30 | Healthcare / HHS-funded bodies (US) | Accessible video, captions | 3Play, Verbit | $1.05–2.50 | Hybrid | P2 |
+Sources for every figure are in sections 8, 11 and 12.
 
-**How the groups differ.**
+### 10.1 Group A — Broadcast (segments 1, 8, 9)
 
-| Group | What wins | Main constraint |
-|---|---|---|
-| Broadcast (A) | Encoder integration and SLA | mSUBS cannot sell yet |
-| OTT and studios (B) | Price, volume and security credentials | TPN missing, so enter through subcontracts |
-| Live events (C) | Self-serve, QR, transparent per-hour pricing | — |
-| Public sector (E) and education (F) | Public contracts | Procurement windows and human-review requirements |
-| Creators (G) | Price | Indian tools sell at ₹1–4/min, below what a QC-grade product should charge, so this is a price trap |
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Television broadcasters | AI-Media, Verbit/VITAC, ENCO, Red Bee, Planetcast/BroadStream, VoiceInteraction, AppTek, Aberdeen | Live CC into the signal via encoders (608/708, OP-47/Teletext); managed access services; human backup | Encoder integration risk; cost of human backup; opaque broadcast pricing; Indian TV standards weakly enforced | 608/708 via encoder partner; IP transport (SRT/2110); redundancy; 24/7 SLA; speaker ID; positioning; published NER | Broadcast engineering, accessibility/compliance, operations, CTO, procurement | Live AI $20–40/hr (Aberdeen); live human $102–150/hr (3Play contracts/list) | Multi-year channel contracts | BBC access services award £29.3M (2018; covers subtitling, AD and signing; via Tussell aggregator) | **P1.** Partner-encoder parallel-feed tests once Round 1 delivers 608/708. Indian-language channels first. Priced by proposal (14.3). |
+| 8 | News broadcasters | VoiceInteraction, AI-Media (LEXI Encoder from teleprompter text), Trint, Digital Nirvana, Comprompter (2026 status NPV) | Live captions from newsroom text + ASR; transcription and archive search | Names and acronyms; breaking-news speed; on-air errors | Live review hold; glossary; fast speaker change; transcripts; 608/708 | News director, broadcast engineering | Live AI $20–40/hr; Trint $52–100/seat/month for transcripts | Continuous; annual | NPV | **P1.** mSUBS's live editing with a review hold is the strongest fit of any segment. |
+| 9 | Sports broadcasters | Verbit (Captivate), WiseDV WiseCaption, SyncWords, AI-Media (FAST via Lightning), Red Bee ARC | Live AI captions; multilingual subtitles; dubbing | Player names; crowd noise; rapid commentary | Sports glossary; low latency; multi-language outputs | Rights-holder operations, broadcast engineering | Live: SyncWords $22.50–30/hr per output | Seasonal | NPV (BT Sport used ARC for 200 extra subtitled hours; no price) | **P2.** Needs glossary tooling and broadcast delivery first. |
+
+### 10.2 Group B — OTT, streaming, studios and production (segments 2–7)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | OTT platforms | ZOO Digital (ZOO India), Iyuno, TransPerfect, Deluxe, Prime Focus Technologies, VerboLabs | Recorded subtitles, SDH/CC, dubbing, conformance | MIB 36-month accessibility window (to validate legally); cost of catalogue work; style-guide compliance; security (TPN) | SDH/CC tracks; QC reports; TTML1/IMSC1.1; delivery packages; human sign-off; TPN | Content operations, localization director, engineering, procurement | Recorded: Netflix NPFP origination $7–10/min; conformance ≈$4.50/min; Indian agency ₹hundreds–2,500/min list | Per title; annual volume | NPV | **P0.** Indian-language catalogue SDH/CC "compliance sprints" at $0.85–1.00/min reviewed. |
+| 3 | Streaming services (live streams, FAST, live OTT channels) | SyncWords, Videolinq, AI-Media (Falcon/LEXI), StreamText | Live captions/subtitles in RTMP/SRT/HLS/CMAF streams | Latency; integration; per-output metering cost | SRT/HLS/CMAF ingest and caption output; MediaLive/packager delivery; YouTube relay (have) | Streaming engineering, product | Live: $0.25–0.50 per output-minute (Videolinq, SyncWords) | Per channel; monthly | NPV | **P1.** Becomes P0 once OTT packager delivery (Round 1 gap) ships. YouTube relay usable now. |
+| 4 | Film studios | Iyuno, Deluxe, TransPerfect, ZOO, Pixelogic (via NPFP/PLV programmes) | Studio-spec subtitles, SDH, dubbing | Content security; quality; machine-only assets rejected | TPN; TTML1/IMSC; per-language style guides; linguist sign-off | Studio localization and post VPs | Recorded: $7–10/min origination (NPFP); Rev Global Subtitles $6.49–15.99 benchmark | Per title | NPV | **P1, indirect.** Subcontract to NPFP/PLV vendors while pursuing TPN. |
+| 5 | Television production houses | Simon Says, Trint, Happy Scribe, Rev, Indian agencies | Transcripts, recorded subtitles, delivery files | Turnaround; cost; broadcaster delivery specs | Desktop app (have); formats; QC; speaker labels | Producer, post-producer | Recorded AI $0.17–0.25; human $1.99 (Rev) | Per project | NPV | **P1.** Studio Team plan + reviewed captions. |
+| 6 | Post-production companies | Simon Says (on-prem from $2,500 incl. 100 h), Telestream (Vantage/Stanza), Digital Nirvana (Trance) | Transcription, caption QC, file-based captioning inside MAM/transcode chains | Integration with Avid/Vantage; on-prem security; QC rework | QC rule IDs (have); delivery packages (have); local media in desktop app (have); TTML/SCC | Post-production manager, engineering | Recorded AI ≈$0.25; subscription "low-cost entry" (Stanza, no figure) | Per project; annual licence | NPV | **P1.** QC-grade output is the differentiator against creator tools. |
+| 7 | Localization agencies | CaptionHub, Smartcat, Matesub, Amara; human freelancers | Subtitle workflow SaaS, TMS, AI drafts | Freelancer cost and quality; throughput; Indian-language capacity | Team workspace; glossary; review queues (have); API; white-label later | Head of localization, operations director | CaptionHub $2.50/min or $3,565/month; Indian freelance ₹110–180/min | Recurring volume | NPV | **P0.** Agency pilots + volume tier; subcontract capacity to NPFP vendors. |
+
+### 10.3 Group C — Public sector (segments 10–14)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | Government departments | ENCO, AI-Media, Verbit (GSA via Carahsoft), Bhashini (India) | Live captions, translation, transcripts | Security and data location; procurement; human-review rules | ISO 27001 (have); data residency; human option; on-prem on demand | IT head, communications officer, accessibility lead, procurement | Live AI ≈$60/hr (Granicus, county); CART $65–147/hr (state contracts) | Annual; per event | NPV (WA contract 15422 gives rates only: $101.18/hr remote human) | **P1.** Government events and departments in India; Live Translate for multilingual briefings. |
+| 11 | Public meetings | Granicus/Swagit, CivicPlus, BoxCast, eScribe, StreamText | Captions inside meeting-streaming platforms; AI minutes (CivicPlus, Oct-2026) | Platform reliability; captioning as an add-on fee; booking minimums; turning transcripts into minutes | QR Live Text; transcript → draft minutes; no minimums; human-corrected option | City clerk, IT, communications | Live AI ≈$1.00/min (Granicus); human $102–130/hr; Swagit $750 per meeting | Recurring meetings; annual blocks | Elko County $15,000/yr for 250 h AI; Sauk County ≈$36.4k/yr; Clarksville (eScribe) $41,279 over 26 months | **P0.** Live Text at $0.15/min with per-meeting bundles and no minimum. |
+| 12 | Municipal corporations | US: Granicus, CivicPlus, TPUSA (LA); India: no commercial vendor found | Council captioning, archives | Rising human rates (LA $87 → $120/hr); multilingual citizens | Indian-language Live Text; archive; minutes | Commissioner's office, IT, public relations | Live human $120/hr (LA) | Multi-year | City of Los Angeles $675,000 over 3 years (recommended, 2025) | **P0 (India).** Pilot at one municipal corporation in Hindi/Telugu. |
+| 13 | Parliamentary and legislative assemblies | Sansad Bhashini (Lok Sabha), AI-Media (NSW Parliament), Red Bee (UK Commons test) | Live subtitling; AI transcription with human reporters | Multilingual members; record accuracy; human vetting | Speaker ID; human correction desk; glossary; security | Legislative secretariat, IT | Proposal-based | Multi-year | UK Parliament GSV2051 £2M–8M / 5 yrs; Australia DPS A$5.0M (2022) | **P1.** State assemblies in India via a hybrid desk; Bhashini-ecosystem partnering. |
+| 14 | Courtrooms | TERES (Supreme Court), Adalat.AI (mandated in Kerala courts), Verbit (legal) | Live AI transcription with lawyer/staff vetting | Accuracy of the record; mandated incumbents | Legal vocabulary; speaker ID; human review; regional languages | Court administrators, HC Directorate of IT | NPV (no published award prices) | Mandate/administrative order | NPV | **P2.** Incumbents are mandated; enter only through tenders or partners. |
+
+### 10.4 Group D — Education (segments 15, 16)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 15 | Educational institutions (schools, colleges, edtech) | Captiq, Rev, Happy Scribe, NCI Lightning Captions, Maestra | Recorded lecture subtitles; classroom live captions | Cost; Indian-language quality | VOD subtitles + translation; Live Text in classrooms | Principal, IT, edtech content head | ₹1–4/min (Indian tools); recorded AI $0.03–0.25 | Term/annual | NPV | **P1.** Indian-language lecture subtitles for edtech producers. |
+| 16 | Universities | Verbit, 3Play, AI-Media/ACS, AST, Karasch | CART, live hybrid, recorded captions | Auto captions not accepted as an accommodation; CART minimums; cost | Monitored live correction; CART via partner; Zoom/LMS capture | Disability services, accessibility office, procurement | Live hybrid $0.60–1.47/min; CART $65–135/hr; recorded $1.05–2.20/min | Semester/annual; multi-award contracts | Georgia Tech real-time captioning: $200,000 ceiling per vendor (24 vendors) | **P1.** US multi-award re-procurements; Indian universities (procurement unverified). |
+
+### 10.5 Group E — Events and corporate (segments 17–21)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 17 | Conference organisers | Wordly, KUDO, Interprefy, SyncWords, Clevercast, spf.io | QR multilingual live captions; AI speech translation | Per-language cost; sales-led buying; translation delay | QR page; language picker; glossary; unlimited viewers | Event producer, accessibility lead | Live: $0.375–0.50 per output-minute (SyncWords) to $2.50/min all languages (Wordly) | Per event; packs | Wordly entry pack $1,500 / 10 h | **P0.** Live Translate with a $1.20 cap; $550 event pack. |
+| 18 | Event management companies | Wordly (partners Encore, Freeman), KUDO (AV-integrator programme), AI-Media (rental partner AVE) | Resold/white-label caption services | Need for margin and branding; client support burden | Partner programme; co-branded QR; reseller pricing | Managing director, AV director | Reseller discount (terms NPV) | Recurring across clients | NPV | **P0 (channel).** Wordly-style referral and resale tiers. |
+| 19 | Corporate meetings | Microsoft Teams Premium, Zoom, Google Meet, Otter | Built-in captions and translation | Weak Indian-language quality; not accepted as accommodation | Bring-your-own-meeting capture; Indian languages | IT, HR | ≈$0 marginal (Teams $10/user/month; Zoom $5/user/month) | Subscription | NPV | **P1.** Only where Indian-language quality beats the bundle. |
+| 20 | Corporate town halls | Wordly, AI-Media, Teams Premium | Live translated captions for all-hands | Multilingual workforce; in-room display | Live Translate; branding; QR; transcript | Internal communications, HR | Per event or annual pack | Quarterly/monthly | NPV | **P1.** 60-minute branded trial, then an event pack. |
+| 21 | Webinars | Maestra, Wordly (Zoom app), Boostlingo, Videolinq, Clevercast | Live captions/translation in Zoom/Teams/YouTube | Must buy before use (Wordly Zoom app); seat billing | Zoom/Teams capture guides; YouTube relay (have) | Marketing operations | Live: Clevercast €60/h single-language; Maestra plans | Monthly | NPV | **P1.** Self-serve Live Caption at $0.25/min. |
+
+### 10.6 Group F — Community, regulated and service-provider segments (22–25, 30)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 22 | Religious institutions | spf.io, SyncWords (church), Aberdeen | Multilingual live captions for services | Price sensitivity; volunteer operators | Low-cost Live Translate; simple QR | Pastor/priest, media team | spf.io $1,200–1,800/yr | Weekly | NPV | **P2.** Indian multilingual congregations; self-serve only. |
+| 23 | NGOs | Wordly (extra 10% NGO/edu discount on Pro and above), Amara (free public workspace), spf.io | Event captions; volunteer subtitling | Budget | Discounted self-serve | Programme/communications lead | Discounted list | Per event/project | NPV | **P2.** Standard self-serve with a modest NGO discount above the floor. |
+| 24 | Healthcare organisations | 3Play, Verbit | Accessible video and captions | HHS Section 504 web rule (May-2026, US; validate legally); privacy | Human-reviewed captions; privacy controls | Compliance, communications | Recorded human $1.05–2.50/min | Annual | NPV | **P2.** |
+| 25 | Legal organisations | Verbit (legal), Rev, Adalat.AI (courts) | Transcripts, diarization, human review | Accuracy; confidentiality | Diarization (have); human review; security | Practice manager, litigation support | Recorded human $1.99/min (Rev) | Per matter | NPV | **P2.** |
+| 30 | Accessibility service providers | StreamText (CART platform), 121 Captions, MyClearText, Aberdeen, NCI, ACS | They buy delivery platforms and ASR, and sell human CART/STTR | Rising labour cost; captioner shortage; minimums | Hybrid tooling; white-label; API; review hold | Owner, operations | StreamText platform $0.06–0.09/min (excluding captioner) | Monthly usage | NPV | **P1 (channel).** Sell the correction-desk tooling and AI drafts to them; buy CART from them. |
+
+### 10.7 Group G — Creators and publishers (segments 26–29)
+
+| # | Segment | Competitors targeting it | Products sold | Pain points | Required features | Decision-makers | Pricing expectations | Purchase frequency | Contract size (verifiable) | Opportunity for mSUBS |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 26 | Podcasts | Descript, Rev, Sonix, Happy Scribe, Otter | Transcripts, captions for clips | Auto-renewal, credits that expire, refund complaints | Transcripts; rollover minutes | Host/producer | Recorded $0.005–0.25/min | Monthly | NPV | **P2.** Billing-trust terms only. |
+| 27 | Digital publishers | Trint, Rev, Happy Scribe, Kapwing | Recorded subtitles, translation, transcripts | Cost at volume; multi-language reach | VOD subtitles + translation; API | Video editor, head of digital | Recorded AI $0.03–0.25 | Monthly volume | NPV | **P1.** Indian-language publishers via Studio Team + API. |
+| 28 | YouTube creators | Captiq, AutoCap, IndianSubtitles, Rev (YouTube auto-pull), Checksub, Rask | Cheap captions and translations | Price | Low-cost captions | Creator | ₹1–4/min; ₹224/month "unlimited" | Monthly | NPV | **P2 (price trap).** Do not chase on price. |
+| 29 | Social media video producers | Kapwing, VEED, Descript, Checksub, Rask | Editors with burned-in captions | Per-seat pricing; gated features | Burned-in styled captions | Producer/marketer | $16–24/member/month | Monthly | NPV | **P2.** |
+
+**Where the money is.** Group B (OTT and localization), group C (public meetings and municipal corporations) and group E (conferences and event companies) combine three things: verifiable contract sizes or price anchors, short sales paths, and a fit with what mSUBS has built. Group A (broadcast) is the largest prize but is gated by Round 1. Group G is a price trap.
 
 ---
 
@@ -705,21 +735,21 @@ These answer the most repeated public complaints and cost little to honour.
 
 ## 13. mSUBS product architecture: two editions, three markets, modules underneath
 
-The user proposed nine entry products: Live Text, Live Caption, Live Translate, Broadcast, VOD Transcription, VOD Subtitles, Studio, Enterprise and Hybrid. The competitors that grow fastest sell one platform with modular entry points. AI-Media's "mix and match" LEXI toolkit ([AI-Media](https://www.ai-media.tv/our-products/lexi-ai-powered-captioning-tool-kit/)) and Rev's AI → human → Global Subtitles ladder ([Rev services](https://www.rev.com/services)) both work this way. The vendors that confuse buyers run many brands with unclear boundaries; Verbit's five acquired brands are the example.
+The user proposed these entry products: mSUBS Live Text, Live Caption, Live Translate, Broadcast, VOD Transcription, VOD Subtitles, Studio, Enterprise and Hybrid. Each is evaluated by name below, and each has its own price in section 14.2. The competitors that grow fastest sell one platform with modular entry points. AI-Media's "mix and match" LEXI toolkit ([AI-Media](https://www.ai-media.tv/our-products/lexi-ai-powered-captioning-tool-kit/)) and Rev's AI → human → Global Subtitles ladder ([Rev services](https://www.rev.com/services)) both work this way. The vendors that confuse buyers run many brands with unclear boundaries; Verbit's five acquired brands are the example.
 
 The recommendation is two editions, sold across three commercial markets, with modules underneath. Nine separate products would fragment the price list and the website.
 
 | Proposed product | Keep as an entry SKU? | Role in the architecture | Market | Edition | Rationale and evidence |
 |---|---|---|---|---|---|
-| Live Text | **Yes** | Cheapest live entry: speech to screen, QR link, transcript, draft minutes | 1. Self-service AI | AI | Distinct buyer (councils, town halls) and price anchor ($0.27–0.67/min: StreamText, MyClearText); CivicPlus now ships AI minutes ([Smart Cities World](https://www.smartcitiesworld.net/news/civicplus-launches-ai-generated-meeting-minutes-tool-13339)) |
-| Live Caption | **Yes** | Caption-styled live output (speaker labels, safe area, SRT/VTT, OBS/YouTube) | 1. Self-service AI | AI | Core live product; market anchor $0.27–0.75/min |
-| Live Translate | **Yes** | Source captions + per-language add-ons; QR language picker | 2. Live multilingual | AI | Own pricing logic (per-language vs all-language: SyncWords vs Wordly) |
-| Broadcast | **Yes, but proposal-only** | Delivery into the broadcast/OTT chain via partner encoder or packager; AI-only and human-corrected tiers | 3. Broadcast and enterprise | Enterprise | Gated by Round 1 gaps (608/708, SRT/HLS/MediaLive, redundancy); never on the self-serve card |
-| VOD Transcription | **Merge** into VOD Subtitles as the "transcript" output | Same upload, cheaper output | 1. Self-service AI | AI | Buyers compare file prices, not separate products (Rev, Sonix) |
-| VOD Subtitles | **Yes** | Timed, QC-checked subtitles, SDH/CC, delivery packages, AI translation | 1. Self-service AI | AI | QC rule IDs and delivery packages are the differentiator against creator tools |
-| Studio | **No (workspace)** | The editor, review queues and desktop app that every product opens into; sold as seat/minute subscription plans | 1 | Both | A workspace, not a product; Happy Scribe and Maestra sell plans, not "studio" |
-| Enterprise | **No (edition)** | Contract wrapper: SSO, security pack, SLA, invoicing, dedicated support | 3 | Enterprise | Matches enterprise buying (security packs, SLA) |
-| Hybrid | **Yes, as a quality layer** | Human review on any module: live (monitored correction desk) or recorded (caption QA, translated subtitle QA) | 3 | Enterprise | Proven upsell path (Rev AI → human; 3Play live correction $0.60/min) |
+| mSUBS Live Text | **Yes** | Cheapest live entry: speech to screen, QR link, transcript, draft minutes | 1. Self-service AI | AI | Distinct buyer (councils, town halls) and price anchor ($0.27–0.67/min: StreamText, MyClearText); CivicPlus now ships AI minutes ([Smart Cities World](https://www.smartcitiesworld.net/news/civicplus-launches-ai-generated-meeting-minutes-tool-13339)) |
+| mSUBS Live Caption | **Yes** | Caption-styled live output (speaker labels, safe area, SRT/VTT, OBS/YouTube) | 1. Self-service AI | AI | Core live product; market anchor $0.27–0.75/min |
+| mSUBS Live Translate | **Yes** | Source captions + per-language add-ons; QR language picker | 2. Live multilingual | AI | Own pricing logic (per-language vs all-language: SyncWords vs Wordly) |
+| mSUBS Broadcast | **Yes, but proposal-only** | Delivery into the broadcast/OTT chain via partner encoder or packager; AI-only and human-corrected tiers | 3. Broadcast and enterprise | Enterprise | Gated by Round 1 gaps (608/708, SRT/HLS/MediaLive, redundancy); never on the self-serve card |
+| mSUBS VOD Transcription | **Keep as a separately priced output; merge the entry page** into VOD Subtitles as the "transcript" output | Same upload, cheaper output | 1. Self-service AI | AI | Buyers compare file prices, not separate products (Rev, Sonix) |
+| mSUBS VOD Subtitles | **Yes** | Timed, QC-checked subtitles, SDH/CC, delivery packages, AI translation | 1. Self-service AI | AI | QC rule IDs and delivery packages are the differentiator against creator tools |
+| mSUBS Studio | **No (workspace)** | The editor, review queues and desktop app that every product opens into; sold as seat/minute subscription plans | 1 | Both | A workspace, not a product; Happy Scribe and Maestra sell plans, not "studio" |
+| mSUBS Enterprise | **No as a module; yes as the edition** | Contract wrapper: SSO, security pack, SLA, invoicing, dedicated support | 3 | Enterprise | Matches enterprise buying (security packs, SLA) |
+| mSUBS Hybrid | **Yes, as a quality layer** | Human review on any module: live (monitored correction desk) or recorded (caption QA, translated subtitle QA) | 3 | Enterprise | Proven upsell path (Rev AI → human; 3Play live correction $0.60/min) |
 
 **Result.** The site and price list show five entry points:
 
@@ -776,24 +806,24 @@ Live and translation prices are **per media minute**. Translation adds a charge 
 
 | Market | Product | Mode | Unit | Ideal USD | Ideal INR | Min viable USD | Min viable INR | Premium USD | Premium INR | GM target (floor) | Trial allowance | Volume discount | Annual discount |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 Self-service AI | Live Text | Live | per media min | 0.15 | 10 | 0.08 | 8 | 0.25 | 15 | ≥70% (50%) | 60 free live min, one session, no card | −10% at 5k min/mo; −20% at 10k; −30% at 50k | Extra −10% on annual prepay; total cap −35%; never below floor |
-| 1 | Live Caption | Live | per media min | 0.25 | 15 | 0.12 | 10 | 0.40 | 25 | ≥75% (50%) | Shared 60 free live min | As above | As above |
-| 1 | VOD Transcription (transcript output) | Recorded | per media min | 0.10 | 6 | 0.04 | 4 | 0.15 | 9 | ≥75% (50%) | 60 free VOD min, no card | As above | As above |
-| 1 | VOD Subtitles (source; QC rules; SRT/VTT/TTML; SDH) | Recorded | per media min | 0.15 | 8 | 0.06 | 4.5 | 0.25 (broadcast package + QC report) | 15 | ≥75% (50%) | Shared 60 free VOD min | As above | As above |
+| 1 Self-service AI | mSUBS Live Text | Live | per media min | 0.15 | 10 | 0.08 | 8 | 0.25 | 15 | ≥70% (50%) | 60 free live min, one session, no card | −10% at 5k min/mo; −20% at 10k; −30% at 50k | Extra −10% on annual prepay; total cap −35%; never below floor |
+| 1 | mSUBS Live Caption | Live | per media min | 0.25 | 15 | 0.12 | 10 | 0.40 | 25 | ≥75% (50%) | Shared 60 free live min | As above | As above |
+| 1 | mSUBS VOD Transcription (transcript output) | Recorded | per media min | 0.10 | 6 | 0.04 | 4 | 0.15 | 9 | ≥75% (50%) | 60 free VOD min, no card | As above | As above |
+| 1 | mSUBS VOD Subtitles (source; QC rules; SRT/VTT/TTML; SDH) | Recorded | per media min | 0.15 | 8 | 0.06 | 4.5 | 0.25 (broadcast package + QC report) | 15 | ≥75% (50%) | Shared 60 free VOD min | As above | As above |
 | 1 | AI subtitle translation | Recorded | per media min per target | 0.10 | 5 | 0.04 | 4 | 0.15 | 8 | ≥70% (50%) | 1 target included in trial | As above | As above |
-| 1 | Studio plans | Recorded | per month | Starter 19 (200 min); Pro 49 (700 min, 3 seats); Team 149 (2,500 min, 10 seats, review queues, API) | ₹999; ₹2,999; ₹11,999 | Overage floor 0.06 | ₹4.5 | — | — | ≥55% at full use | Trial = free minutes | Overage $0.08 / ₹5 | Two months free on annual (≈ −17%) |
+| 1 | mSUBS Studio plans | Recorded | per month | Starter 19 (200 min); Pro 49 (700 min, 3 seats); Team 149 (2,500 min, 10 seats, review queues, API) | ₹999; ₹2,999; ₹11,999 | Overage floor 0.06 | ₹4.5 | — | — | ≥55% at full use | Trial = free minutes | Overage $0.08 / ₹5 | Two months free on annual (≈ −17%) |
 | 1 | ASR API: batch / streaming | Recorded / Live | per audio min | 0.010 / 0.015 | 0.90 / 1.40 | 0.009 / 0.013 (cloud); 0.006 / 0.010 (own GPU only) | 0.85 / 1.25 | 0.015 / 0.020 (Indic, diarization, SLA) | 1.25 / 2.00 | ≥55% (50%) | 500 free min (≈8 h) | Commit tiers from 100k min/mo | Committed-use contract |
-| 2 Live multilingual | Live Translate: source captions | Live | per media min | 0.25 | 15 | 0.12 | 10 | 0.40 | 25 | ≥75% (50%) | 60 free min incl. 2 targets, ≤100 viewers | As market 1 | As market 1 |
+| 2 Live multilingual | mSUBS Live Translate: source captions | Live | per media min | 0.25 | 15 | 0.12 | 10 | 0.40 | 25 | ≥75% (50%) | 60 free min incl. 2 targets, ≤100 viewers | As market 1 | As market 1 |
 | 2 | Live Translate: per target language | Live | per media min per target | 1st 0.20; 2–4th 0.15; 5–10th 0.10 | 10; 8; 6 | 0.05 | 4 | 0.30 | 15 | ≥80% (50%) | As above | As market 1 | As market 1 |
 | 2 | Live Translate: all-language cap | Live | per media min (source + up to 10 targets) | 1.20 | 75 | 0.80 | 55 | 1.60 | 100 | ≥70% (50%) | — | — | — |
 | 2 | Event pack | Live | 10 hours, up to 5 targets, 12-month validity | 550 | ₹33,000 | 400 | ₹26,000 | — | — | ≥80% | — | 25-h and 50-h packs at −10% / −20% | Pack itself is prepaid |
-| 3 Broadcast & enterprise | Monitored live correction (Hybrid live) | Live | per media min | 0.90 | 65 | 0.65 | 60 | 1.25 (24/7, named editors) | 90 | ≥60% (45%) | One 60-min pilot at cost for qualified buyers | −5% at 5k; −10% at 10k; −15% at 50k | −5% |
-| 3 | Human-reviewed captions | Recorded | per media min | 1.00 | 80 | 0.72 | 66 | 1.50 (24-h turnaround) | 110 | ≥60% (45%) | 10-min reviewed sample + QC report | As above | As above |
-| 3 | Human-reviewed translated subtitles, Tier A (Indian languages, ES/FR/DE/PT) | Recorded | per media min per target | 2.50 | 150 | 1.30 | 115 | 3.50 (studio spec, second linguist) | 220 | ≥70% (45%) | 10-min sample per language | As above | As above |
-| 3 | Human-reviewed translated subtitles, Tier B (JA/KO/ZH/AR, rare pairs) | Recorded | per media min per target | Quote ≥4.50 | Quote | Cost + 45% | — | — | — | ≥55% | Sample on request | — | — |
-| 3 | Broadcast channel (AI-only / human-corrected) | Live | proposal (see 14.3) | 0.50 / 0.90 per channel-min, plus components | 30 / 65 | 0.30 / 0.65 | 18 / 60 | 0.75 / 1.25 | 45 / 90 | ≥80% / ≥55% | 2-hour parallel-feed test; longer POCs paid | 24/7 commit to 0.25 / 0.65 | Multi-year rate lock |
+| 3 Broadcast & enterprise | mSUBS Hybrid — live (monitored live correction) | Live | per media min | 0.90 | 65 | 0.65 | 60 | 1.25 (24/7, named editors) | 90 | ≥60% (45%) | One 60-min pilot at cost for qualified buyers | −5% at 5k; −10% at 10k; −15% at 50k | −5% |
+| 3 | mSUBS Hybrid — recorded: human-reviewed captions | Recorded | per media min | 1.00 | 80 | 0.72 | 66 | 1.50 (24-h turnaround) | 110 | ≥60% (45%) | 10-min reviewed sample + QC report | As above | As above |
+| 3 | mSUBS Hybrid — recorded: human-reviewed translated subtitles, Tier A (Indian languages, ES/FR/DE/PT) | Recorded | per media min per target | 2.50 | 150 | 1.30 | 115 | 3.50 (studio spec, second linguist) | 220 | ≥70% (45%) | 10-min sample per language | As above | As above |
+| 3 | mSUBS Hybrid — recorded: human-reviewed translated subtitles, Tier B (JA/KO/ZH/AR, rare pairs) | Recorded | per media min per target | Quote ≥4.50 | Quote | Cost + 45% | — | — | — | ≥55% | Sample on request | — | — |
+| 3 | mSUBS Broadcast channel (AI-only / human-corrected) | Live | proposal (see 14.3) | 0.50 / 0.90 per channel-min, plus components | 30 / 65 | 0.30 / 0.65 | 18 / 60 | 0.75 / 1.25 | 45 / 90 | ≥80% / ≥55% | 2-hour parallel-feed test; longer POCs paid | 24/7 commit to 0.25 / 0.65 | Multi-year rate lock |
 | 3 | Human CART (partner) | Live | per hour | Partner rate + ≥25% | Partner rate + ≥25% | — | — | — | — | ≥20% | — | — | — |
-| 3 | Enterprise platform fee | — | per month | Starter 299; Growth 799 | ₹19,999; ₹49,999 | 199 | ₹14,999 | Custom | Custom | Covers SSO, admin, security pack, support | — | — | Annual billing |
+| 3 | mSUBS Enterprise platform fee | — | per month | Starter 299; Growth 799 | ₹19,999; ₹49,999 | 199 | ₹14,999 | Custom | Custom | Covers SSO, admin, security pack, support | — | — | Annual billing |
 
 **Why these numbers.**
 
@@ -1098,24 +1128,22 @@ The following claims must not be made:
 - No "broadcast-ready", "FCC-compliant", "Ofcom-compliant" or "MIB-compliant" until 608/708 output is certified and each claim has had jurisdiction-specific legal review.
 - No "native integration" with Zoom or Teams where only audio capture is used.
 
-### 16.3 Twelve headlines
+### 16.3 The twelve headlines
 
-The user's own list of 12 requested headlines was not in the material passed to this report. The 12 below cover the homepage and the main entry points. Each one avoids unsupported claims.
-
-| # | Placement | Headline | Sub-headline |
+| # | Placement | Copy | Notes / proof required |
 |---|---|---|---|
-| 1 | Homepage | Captions and subtitles your audience can trust, in every language they speak | AI speed, a human review desk when it matters, and QC on every file. |
-| 2 | Homepage (India variant) | Hindi, Telugu and the way people actually mix them | Live captions and subtitles checked by editors who speak the language. |
-| 3 | Live Text | Every word spoken, on every screen, as it happens | Share a QR code. Anyone can follow along, then download the transcript. |
-| 4 | Live Caption | Live captions you can correct before your viewers see them | Hold a line, fix a name, release it. Captions stay live while you do. |
-| 5 | Live Translate | Add languages, not invoices | One source caption, as many target languages as you need, with a price cap on the total. |
-| 6 | Broadcast & OTT | Captions that fit the chain you already run | Built to feed the encoders and packagers you already use. Prove it on a parallel feed first. |
-| 7 | VOD Subtitles | Subtitle files that pass QC the first time | Rule-based checks, SDH tracks and delivery packages, not just an SRT. |
-| 8 | Enterprise / Hybrid | AI for volume. People for the lines that matter. | Choose AI-only or human-reviewed by file, channel or event. |
-| 9 | Public meetings | Every public meeting, captioned and minuted | Live text for the room and the stream, draft minutes for the clerk. |
-| 10 | Events | Every attendee, their own language, no app | Scan, pick a language, follow along. Unlimited viewers. |
-| 11 | Localization agencies | Your linguists, twice the throughput | AI drafts and QC checks inside a workspace your team controls. |
-| 12 | API | Speech-to-text tested on the audio others get wrong | Indian and code-switched speech, streaming and batch, with the benchmark published. |
+| 1 | Corporate positioning statement | mSUBS is the captioning and subtitling platform that pairs AI speed with a human review desk, so audiences can rely on what they read in Indian and global languages, live or recorded. | Short form of 16.1 |
+| 2 | Main homepage headline | Captions and subtitles your audience can trust, in every language they speak | No accuracy number until the NER method is published |
+| 3 | Homepage subheadline | Live and recorded. AI speed, editors on the lines that matter, and a QC check on every file. | Live review hold, QC rule IDs (company-supplied) |
+| 4 | AI Edition headline | Live captions, translation and subtitles in minutes, priced by the minute | Published rates; 60 free minutes |
+| 5 | Enterprise Edition headline | AI for volume. People for the lines that matter. With an SLA you can hold us to. | SLA terms only after Round 1 failover tests |
+| 6 | Live Captioning headline | Live captions you can correct before your viewers see them | Review hold demo; latency measured |
+| 7 | Live Translation headline | Add languages, not invoices | Per-language rates with a total cap; unlimited viewers |
+| 8 | Broadcast solution headline | Captions that fit the chain you already run. Prove it on a parallel feed first. | Publish only after certified 608/708 output via a partner encoder |
+| 9 | VOD localization headline | Subtitles and SDH that pass QC the first time, in Hindi, Telugu and beyond | QC report sample; TTML/IMSC output to verify |
+| 10 | Speech-to-text headline | Every word spoken, on every screen, as it happens | QR Live Text; transcript and draft minutes |
+| 11 | Enterprise hybrid quality headline | Choose AI-only or human-reviewed by file, channel or event, and see the QC log for each | Review-desk capacity confirmed |
+| 12 | API developer headline | Speech-to-text tested on the audio others get wrong | Only once benchmark results on a public Indian-language set are published |
 
 ### 16.4 Five positioning approaches compared
 
@@ -1303,35 +1331,33 @@ Priority:
 
 ## 21. Answers to the 25 strategic questions
 
-The user's exact list of 25 final strategic questions was not in the material passed to this report. The 25 below are reconstructed from the brief's stated decisions and answered briefly with evidence.
-
 | # | Question | Answer | Evidence |
 |---|---|---|---|
-| 1 | Who are the real global competitors after deduplication? | About 45 independent competitors (section 2). The most relevant are AI-Media, Verbit, 3Play, SyncWords, Wordly, ENCO, Planetcast/BroadStream, ZOO/Iyuno and the Indian API vendors. | [Business Wire](https://businesswire.com/news/home/20220215005456/en/3Play-Media-Acquires-Captionmax); [Advanced Television](https://www.advanced-television.com/2026/09/11/planetcast-acquires-broadstream/) |
-| 2 | Who is the most direct threat in India? | In broadcast, Planetcast (playout + encoder + AI captions). In OTT localization, ZOO India, with facilities in Chennai and Mumbai. In APIs, Sarvam at ₹30/hr. | [Dealroom](https://dealroom.co/news/150248-planetcast-buys-broadstream-to-launch-new-products-division/); [ZOO Chennai](https://www.zoodigital.com/news/zoo-digital-expands-operations-in-india-with-new-cutting-edge-chennai-facility/) |
-| 3 | What do live AI captions cost? | $0.27–1.00/min. | [StreamText](https://support.streamtext.net/hc/en-us/articles/360059838012-StreamText-ASR-pricing); [3Play](https://www.3playmedia.com/Pricing-List/) |
-| 4 | What does live translation cost? | $0.375–0.50 per output-minute (SyncWords), or $2.50/min for all languages (Wordly). | [SyncWords](https://www.syncwords.com/pricing/); [Wordly](https://www.wordly.ai/pricing) |
-| 5 | What do recorded AI subtitles cost? | $0.17–0.25/min pay-as-you-go; $0.03–0.09/min on subscriptions at volume; ₹1–4/min in Indian creator tools. | Section 8.2 |
-| 6 | What does human or hybrid work cost? | Live hybrid $0.60–1.47/min; live CART $1.08–2.45/min; recorded human captions $1.00–2.50/min; recorded translated subtitles $6.49–15.99/min. | Sections 8–9 |
-| 7 | Is the Phase 1 rate card right? | No. Live prices are 3–5× too low, and the API price is 3–15× too high relative to supplier cost. | Section 9; [Soniox](https://soniox.com/pricing) |
-| 8 | What should mSUBS charge, in one line? | Live Caption $0.25, Live Translate +$0.10–0.20 per language (cap $1.20), hybrid live $0.90, reviewed recorded captions $1.00, Tier A subtitles $2.50/min. Broadcast is priced by proposal. | Section 14 |
-| 9 | Per-language or all-language pricing? | Both: a falling per-language rate with a total cap. | SyncWords vs Wordly scenarios ([SyncWords](https://www.syncwords.com/pricing/)) |
-| 10 | Subscriptions or per minute? | Per minute for live and enterprise; subscriptions only for the Studio self-serve workspace. | Happy Scribe and Maestra plans vs StreamText and SyncWords metering |
-| 11 | Which products first? | Live Caption, Live Translate, VOD Subtitles with QC, and Hybrid. | Section 13 |
-| 12 | Editions or modules? | Two editions, three markets, five entry modules. Hybrid is a layer and Studio is the workspace. | AI-Media LEXI toolkit ([AI-Media](https://www.ai-media.tv/our-products/lexi-ai-powered-captioning-tool-kit/)) |
-| 13 | Which segment first? | AV and event partners, Indian OTT catalogue captioning, public meetings, NPFP subcontracting. | Section 10 |
-| 14 | Sell to broadcasters now? | Only as partner-encoder tests. No broadcast sale before certified 608/708 output (Round 1). | [ENCO EN848](https://files.enco.com/ENCO_EN848_Platform_Datasheet.pdf) |
-| 15 | How does mSUBS get into Netflix or Prime? | TPN plus TTML/IMSC output, and subcontracting to NPFP/PLV vendors meanwhile. | [TPN FAQ](https://trustedpartnernetwork.org/faqs/#for-software-providers); [Prime PLV](https://videocentral.amazon.com/support/prime-preferred-vendor-services-program/preferred-localization-vendor-service) |
-| 16 | Is AI-only acceptable for accessibility work? | Often not. Netflix rejects machine-only assets; some universities and legislatures require human captioning. | [Netflix 2016 card](https://lafibre.info/images/tv/201612_netflix_remuneration_traduction.pdf); [Nebraska RFP](https://das.nebraska.gov/materiel/purchasing/6676/vitac%20tech%20prop.pdf) |
-| 17 | What accuracy claims can mSUBS make? | None numeric until the NER/WER method is published. 99.8% is a target. | Competitor figures are all self-measured ([AI-Media](https://www.ai-media.tv/lexi-asr/)) |
-| 18 | What is the defensible differentiation? | Indian and code-switched accuracy (to be proven on a public benchmark), live correction with a review hold, QC rule IDs, and an India-staffed review cost base. | [arXiv 2604.19151](https://arxiv.org/pdf/2604.19151) |
-| 19 | How does mSUBS win customers systematically? | Six motions plus a trigger-based win-back playbook (section 18). | — |
-| 20 | Which offers? | Free trial on the buyer's own audio, paid POCs credited to contracts, permanent billing-trust terms. | Section 15 |
-| 21 | Which channels and partners? | Encoder vendors, AV/event firms, NPFP vendors, Brightcove, Cvent, Microsoft and AWS marketplaces. | [Wordly partners](https://www.wordly.ai/partner-program); [Brightcove](https://brightcove.com/en/partners) |
-| 22 | Top five features to build next? | Published NER method; QR audience page + glossary; TTML/IMSC; SRT/HLS delivery; a 608/708 encoder partner, with redundancy. | Section 20 |
-| 23 | Own GPU or cloud? | Own GPU for base load (≈$0.001–0.004/min ASR); cloud fallback for peaks, with all margins still ≥73% on live AI. | Note 05; section 14.6 |
-| 24 | Which deadlines create demand? | US ADA Title II (26-Apr-2027 / 26-Apr-2028); India MIB OTT 36-month window to about Feb-2029, with live content exempt. Both need legal validation. | [DOJ IFR](https://www.ada.gov/assets/pdfs/2026-ifr.pdf); [Fox Mandal](https://foxmandal.in/news/accessibility-guidelines-issued-to-ott-platforms/) |
-| 25 | What are the biggest risks? | Bundling (Teams/Zoom, meeting platforms); a single office GPU; the proof gap; desk capacity; a price war with ₹1–4 creator tools. | [BoxCast](https://www.boxcast.com/blog/how-to-comply-with-ada-title-ii-captioning-requirements); [Captiq](https://www.captiq.io/) |
+| 1 | What exactly are competitors selling? | Four distinct things, at four price levels: <br>• ASR APIs at $0.0017–0.0077/min. <br>• Self-serve recorded subtitles at $0.03–0.25/min. <br>• Live AI captions and translation at $0.27–2.50/min. <br>• Human and hybrid services: live $0.60–2.45/min; recorded $1.00–15.99/min. <br>Broadcast vendors also sell the plumbing (encoders, iCap, CloudCap). Localization giants sell studio-certified labour. | Sections 2, 8 |
+| 2 | Which features are customers paying for? | Five things: <br>• Delivery into existing workflows (encoders, Zoom/Teams, YouTube, LMS). <br>• Human assurance (CART, human-verified captions, live correction). <br>• Multilingual reach for live audiences (QR, language picker). <br>• Compliance-ready formats and turnaround. <br>• Predictable billing. | [3Play](https://www.3playmedia.com/Pricing-List/); [Wordly](https://www.wordly.ai/pricing); [SBCTC](https://www.sbctc.edu/about/accessibility/communication-access-services-vendors.aspx) |
+| 3 | What are the strongest features in the global market? | <br>• Broadcast insertion (CEA-708, OP-47/Teletext over SDI/2110/SRT). <br>• Speaker ID and caption positioning. <br>• Automatic language detection across 50 languages (ENCO). <br>• QR audiences with no app. <br>• SRT/HLS ingest under 2 s (claimed). <br>• AI voice translation. <br>• Human-correction tiers. | [Alta](https://ai-media.tv/our-products/caption-delivery/ip-caption-encoders/alta); [SVG](https://www.sportsvideo.org/2026/09/09/ibc-2026-enco-debuts-automatic-language-detection-and-voice-translation/); [SyncWords](https://www.syncwords.com/solutions/broadcast/) |
+| 4 | Which competitors have the best product experience? | Not measured: no hands-on tests were run. On public evidence: <br>• **Strongest self-serve journeys:** Happy Scribe (G2 support 10.0, card-free trial) and Rev (fully published prices). <br>• **Lowest-friction live journeys:** Wordly and SyncWords. <br>• **Highest-friction:** KUDO and Interprefy (sales-led). | [G2](https://www.g2.com/compare/happyscribe-vs-verbit); [Maestra on KUDO](https://maestra.ai/blogs/kudo-alternatives) |
+| 5 | Which competitors have the best live captioning? | No independent benchmark exists. <br>• **Broadcast:** AI-Media (8,000+ encoders; 68.5% of iCap minutes are LEXI, company-reported). <br>• **AI + human:** Verbit (Captivate + VITAC). <br>• **Regulated UK TV:** Red Bee. <br>Every accuracy figure is self-measured. | [investorpa](https://investorpa.com/announcement/333519/); [SVG](https://www.sportsvideo.org/2025/06/13/verbit-launches-industry-first-speaker-identification-for-live-asr-broadcast-captions/) |
+| 6 | Which have the best multilingual live subtitling? | <br>• **SyncWords:** broadcast outputs, per-output pricing, human add-on. <br>• **Wordly:** all-language pricing; Zoom, Teams and Cvent integrations. <br>• **KUDO and Interprefy:** AI voice plus human interpreters. <br>• **AI-Media Alta:** for broadcast, up to 6 languages per channel. | [SyncWords](https://www.syncwords.com/pricing/); [Wordly](https://www.wordly.ai/translation-software); [Alta](https://ai-media.tv/our-products/caption-delivery/ip-caption-encoders/alta) |
+| 7 | Which have the best speech-to-text capabilities? | <br>• **At the API layer:** Speechmatics (powers Red Bee and NCI), Deepgram, AssemblyAI and Soniox are cheapest. <br>• **For Indian languages:** Sarvam (22 languages) and Gnani (10 + Hinglish) claim coverage. <br>• **Independent tests:** global APIs fail on Tamil and struggle on Telugu, Malayalam and Kannada. Hindi is near-solved. <br>• **mSUBS:** 7.1% CER on Telugu is an internal result, not yet comparable. | [arXiv 2604.19151](https://arxiv.org/pdf/2604.19151); [Sarvam](https://www.sarvam.ai/speech-to-text) |
+| 8 | Which have the strongest broadcast integrations? | <br>• AI-Media (own SDI/IP encoders + iCap). <br>• ENCO (EN848 SDI encoder + on-prem AI). <br>• Planetcast/BroadStream (playout + Polistream encoder + VoCaption). <br>• Link Electronics + Aberdeen. <br>• Harmonic XOS + NCI. | [ENCO datasheet](https://files.enco.com/ENCO_EN848_Platform_Datasheet.pdf); [Advanced Television](https://www.advanced-television.com/2026/09/11/planetcast-acquires-broadstream/) |
+| 9 | Which offer the best AI + Human combination? | <br>• **US broadcast and education:** Verbit (VITAC/U.S. Captioning human + Captivate ASR; hybrid at $88.20/hr on a state contract). <br>• **Recorded and live correction:** 3Play ($0.60/min live correction). <br>• **UK TV:** Red Bee. <br>AI-Media's human services are shrinking (−35%, company-reported). | [SBCTC](https://www.sbctc.edu/about/accessibility/communication-access-services-vendors.aspx); [NCSU](https://accessibility.ncsu.edu/digital-accessibility/captioning-convenience-contract/) |
+| 10 | What are their strongest USPs? | <br>• "Fits your existing stack" (SyncWords "One feed in, every audience out"). <br>• All languages for one price (Wordly, KUDO). <br>• Quantified accuracy (AI-Media 98.9%, Rev 95%+). <br>• AI + human trust (Verbit). <br>• Owned encoder base (AI-Media). | Section 7 |
+| 11 | Which website messaging is most persuasive? | Outcome first ("every language"), then one proof of fit ("one feed in"), then a hybrid safety net. SyncWords' current hero is the clearest example. For compliance buyers, accuracy plus legal standard works best (3Play, Verbit). Conversion data is not public, so this is analysis, not measurement. | [SyncWords](https://syncwords.com); [Verbit Title II](https://verbit.ai/title-ii-webinar-series/) |
+| 12 | What pricing attracts the most customers? | <br>• Free minutes with no card. <br>• Published per-minute or per-hour rates (Rev, SyncWords, StreamText, Verbit "from $0.15"). <br>• Prepaid packs with long validity (Wordly 12 months). <br>• Annual discounts (SyncWords $30 → $22.50/hr). <br>Customers punish auto-renewal, expiring credits and seat billing. | [SyncWords](https://www.syncwords.com/pricing/); [Trustpilot Otter](https://www.trustpilot.com/review/otter.ai) |
+| 13 | Which competitors are expensive and vulnerable to a lower-cost alternative? | <br>• 3Play recorded list $2.50/min and live human $2.50/min. <br>• Rev Global Subtitles $6.49–15.99/min. <br>• Wordly $2.50/min when a buyer needs only text. <br>• SyncWords on events with many languages. <br>• Human CART at $93–147/hr with minimums. <br>• Granicus AI at ≈$1.00/min. <br>Win on proven quality, not on price alone. | Sections 8, 12 |
+| 14 | What is the correct per-minute price for mSUBS live captioning? | **$0.25/min (₹15) self-serve** Live Caption; Live Text $0.15/min (₹10). Monitored live correction (human-corrected) is **$0.90/min (₹65)**. Broadcast channels are priced by proposal, from $0.50/min AI-only and $0.90/min human-corrected plus components. | Sections 14.2–14.3 |
+| 15 | What is the correct per-minute price for mSUBS live subtitling? | Source captions at $0.25/min, plus **$0.20** for the 1st target language, **$0.15** for targets 2–4 and **$0.10** for targets 5–10, **capped at $1.20/min** in total. Example: 1 target = $0.45/min; 5 targets = $1.00/min. | Section 14.2; SyncWords/Wordly scenarios |
+| 16 | Should we charge separately for each target language? | Yes, with falling rates and a total cap. Per-language metering alone (SyncWords) gets expensive beyond about 4–5 languages. All-language pricing alone (Wordly) overcharges single-language buyers. The cap combines both. | Note 02 scenario C; [Wordly](https://www.wordly.ai/pricing) |
+| 17 | How should we price simple speech-to-text for public meetings? | Live Text at **$0.15/min (₹10)**. Sell it as per-meeting bundles and annual hour blocks with **no minimum booking** and free cancellation up to 24 h, plus transcript → draft minutes. Offer an optional human-corrected segment at $0.90/min. This sits below Granicus AI (≈$1.00/min) and well below human CART ($102–130/hr). | [Elko](https://citizenportal.ai/articles/9039088/nevada/elko-county/elko-county-approves-ai-captioning-contract-to-improve-meeting-accessibility); [LA CAO](https://cityclerk.lacity.org/onlinedocs/2025/25-0765_rpt_cao_07-07-25.pdf) |
+| 18 | Which services should be free, subscription-based or usage-based? | <br>• **Free:** trial minutes; viewers (unlimited); transcripts of paid sessions; QC report on samples. <br>• **Subscription:** Studio workspace plans; Enterprise platform fee (SSO, admin, support). <br>• **Usage-based:** all live minutes, translation languages, recorded processing, human review and API. <br>• **Proposal:** broadcast. | Section 14 |
+| 19 | What should our free trial include? | <br>• 60 live minutes (one session, up to 2 target languages, ≤100 viewers, QR page, transcript). <br>• 60 recorded minutes, including 1 translation. <br>• 500 API minutes. <br>• A 10-minute human-reviewed sample with QC report for enterprise prospects. <br>No card required. Run every trial on the buyer's own audio. | Section 15; [Sonix](https://sonix.ai/features/automated-subtitles) |
+| 20 | What features are missing from mSUBS compared with market leaders? | <br>• 608/708 broadcast insertion. <br>• OTT/packager delivery (SRT/HLS/CMAF, MediaLive). <br>• A published NER/WER method. <br>• TPN. <br>• Redundant two-region capacity. <br>• A confirmed 24/7 human desk. <br>• Speaker-change and positioning rules. <br>• OBS/vMix and Zoom/Teams guides. <br>• Draft minutes. <br>To verify: QR audience page, glossary, TTML/IMSC, usage dashboard. | Section 20 |
+| 21 | What features should we develop immediately? | <br>• A published NER/WER method plus results on a public Indian-language benchmark. <br>• QR audience page with language picker and glossary (if absent). <br>• Usage dashboard with honest billing. <br>• TTML1/IMSC output. <br>• Staffed live-desk pilot. <br>Then the Round 1 broadcast items: an encoder partner for 608/708, SRT/HLS delivery, redundancy. | Section 20 |
+| 22 | What should we avoid building? | <br>• Own encoder hardware (partner instead). <br>• AI dubbing and voice translation (deferred). <br>• On-prem appliances without signed demand. <br>• A creator-priced tool to fight ₹1–4/min apps. <br>• Native Zoom/Teams apps before capture guides prove demand. <br>• A human CART workforce (resell partners). | [ENCO EN848](https://files.enco.com/ENCO_EN848_Platform_Datasheet.pdf); [Captiq](https://www.captiq.io/) |
+| 23 | Which competitor customers should we target first? | <br>• Multi-language event buyers on SyncWords or Wordly. <br>• Councils frustrated with Granicus or CivicPlus add-on fees and reliability. <br>• Universities re-procuring after the June 2026 contract expiries. <br>• Indian OTT catalogue owners served by agencies. <br>• NPFP vendors short of Indian-language capacity. <br>• Rev and Otter users angry about billing. | Sections 12, 18.2 |
+| 24 | What offer would make customers switch to mSUBS? | <br>• A free side-by-side test on their own audio or feed. <br>• Balance-matching (up to 500 minutes of unused competitor allowance). <br>• A 60-day overlap. <br>• Paid POCs credited to the contract. <br>• Permanent terms: no minimums, no charge for failed jobs, rollover minutes, unlimited viewers, published rates. | Section 15 |
+| 25 | What would make mSUBS the preferred global platform? | <br>• Publicly measured accuracy in Indian and code-switched speech, then in other underserved languages. <br>• A reliable human-correction desk at India cost. <br>• Delivery into every major chain (encoders, packagers, meeting platforms) through partners. <br>• Studio credentials (TPN, NPFP/PLV). <br>• Transparent pricing. <br>The regions not yet researched (Korea, China, Africa and others) must be assessed before claiming "global". | Conclusion; section 22.2 |
 
 ---
 
