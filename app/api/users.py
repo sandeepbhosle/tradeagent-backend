@@ -40,6 +40,8 @@ class KeyConfig(BaseModel):
     approval_mode: Literal["always", "auto"] = "always"
     claude_model: str = decision.DEFAULT_MODEL
     claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = decision.DEFAULT_EFFORT
+    signal_source: Literal["rules", "ai"] = "rules"
+    strategy: dict = Field(default_factory=dict)      # overrides for the rule's parameters
     watchlist: list[str] = Field(default_factory=list, max_length=10)
     capital: float = Field(25000, gt=0)
     risk_per_trade_pct: float = Field(1.0, gt=0, le=5)

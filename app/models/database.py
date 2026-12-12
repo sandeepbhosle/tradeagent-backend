@@ -82,13 +82,23 @@ class Trade(Base):
     target       = Column(Float)
     exit_price   = Column(Float)
     exit_reason  = Column(String)       # target / stoploss / squareoff / manual
-    pnl          = Column(Float)
+    pnl          = Column(Float)        # gross, before charges
+    charges      = Column(Float)        # estimated Zerodha charges for the round trip
     entry_order_id = Column(String)
     sl_order_id    = Column(String)
     # entry_placed / open / closed / cancelled
     status       = Column(String, default="entry_placed")
     opened_at    = Column(DateTime, default=utcnow)
     closed_at    = Column(DateTime)
+
+
+class Backtest(Base):
+    __tablename__ = "backtests"
+    id          = Column(String, primary_key=True, default=new_id)
+    user_id     = Column(String, nullable=False, index=True)
+    request_json = Column(Text)
+    result_json  = Column(Text)
+    created_at  = Column(DateTime, default=utcnow)
 
 
 def _ensure_engine():

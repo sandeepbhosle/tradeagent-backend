@@ -1,7 +1,7 @@
 """The agent's order flow against a fake broker and a scripted AI."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -70,8 +70,14 @@ class FakeBroker(Broker):
     async def day_pnl(self):
         return self.pnl
 
-    async def history(self, token, minutes=300):
-        return [{"time": str(i), "open": 100, "high": 101, "low": 99, "close": 100, "volume": 1000} for i in range(30)]
+    candles = None     # set by a test; otherwise 30 flat candles ending at 10:30 IST, plus one still forming
+
+    async def history(self, token, days=5):
+        if self.candles is not None:
+            return self.candles
+        start = OPEN_TIME - timedelta(minutes=5 * 30)
+        return [{"time": (start + timedelta(minutes=5 * i)).isoformat(), "open": 100, "high": 101, "low": 99,
+                 "close": 100, "volume": 1000} for i in range(31)]
 
 
 class FakeTicker:
@@ -100,13 +106,16 @@ def scripted(*answers):
 BUY = {"action": "BUY", "entry": 100.0, "target": 106.0, "sl": 98.0, "confidence": 80, "reasoning": "test"}
 
 
-def make(config=None, broker=None, decide=None, clock=OPEN_TIME):
-    cfg = {"anthropic_key": "k", "kite_api_key": "a", "kite_access_token": "b",
+_DEFAULT = object()
+
+
+def make(config=None, broker=None, decide=_DEFAULT, clock=OPEN_TIME):
+    cfg = {"anthropic_key": "k", "kite_api_key": "a", "kite_access_token": "b", "signal_source": "ai",
            "watchlist": ["RELIANCE"], "trade_mode": "paper", "approval_mode": "auto",
            "capital": 25000, "risk_per_trade_pct": 1.0, "max_capital": 25000, "max_daily_loss": 1000,
            "max_positions": 2, "order_poll_seconds": 0, "entry_timeout_seconds": 0}
     cfg.update(config or {})
-    return AgentWorker("user-1", cfg, broker=broker or FakeBroker(), decide=decide or scripted(BUY),
+    return AgentWorker("user-1", cfg, broker=broker or FakeBroker(), decide=scripted(BUY) if decide is _DEFAULT else decide,
                        clock=(lambda: clock), ticker_factory=FakeTicker)
 
 
@@ -237,7 +246,7 @@ async def test_paper_stop_hit_books_the_loss_and_blocks_new_trades():
     assert w.positions[0].status == "open"
     await w.check_exits("RELIANCE", 97.5)
     assert w.positions[0].status == "closed"
-    assert w.risk.realised_pnl == -250.0       # 125 x (98 - 100)
+    assert w.risk.realised_pnl < -250.0        # 125 x (98 - 100), plus estimated charges
     ok, why = await w.risk_gate()
     assert not ok and "Daily loss" in why
 
@@ -268,3 +277,99 @@ async def test_max_positions_counts_waiting_approvals():
     decide_calls = len(w._decide.calls)
     await w.analyse("TCS")
     assert len(w._decide.calls) == decide_calls and len(w.pending) == 1
+
+
+# ---------------------------------------------------------------- rules mode (step 2)
+
+def crossing_candles(end=OPEN_TIME):
+    """Drifting down, then rising gently, cut at the first candle where the rule says BUY
+    (EMA9 crosses above EMA21, close above VWAP, RSI within 50-70). The last candle closes at `end`."""
+    from app.trading.strategy import evaluate
+    closes, price = [], 100.0
+    for i in range(82):          # up, a pull-back that stays above VWAP, then up again
+        price += 0.1 if i < 40 else -0.15 if i < 52 else (0.2 if (i - 52) % 3 else -0.05)
+        closes.append(price)
+    for k in range(25, len(closes) + 1):
+        start = end - timedelta(minutes=5 * k)
+        out, prev = [], closes[0]
+        for i, c in enumerate(closes[:k]):
+            out.append({"time": (start + timedelta(minutes=5 * i)).isoformat(), "open": prev,
+                        "high": max(prev, c) + 0.05, "low": min(prev, c) - 0.05, "close": c, "volume": 1000})
+            prev = c
+        if evaluate(out)["action"] == "BUY":
+            return out
+    raise AssertionError("test data never crosses")
+
+
+async def test_rules_mode_trades_without_any_ai_call():
+    broker = FakeBroker()
+    broker.candles = crossing_candles()
+    w = await started(make({"signal_source": "rules", "anthropic_key": ""}, broker=broker, decide=None))
+    assert w._decide is None
+    await w.analyse("RELIANCE")
+    entries = [c for c in broker.calls if c[0] == "entry"]
+    assert len(entries) == 1 and entries[0][2] == "BUY"
+    assert "EMA9 crossed above EMA21" in w.last_signal["reasoning"]
+
+
+async def test_the_candle_still_forming_is_never_used():
+    broker = FakeBroker()
+    candles = crossing_candles()
+    # A forming candle (started at 10:30, now is 10:30) that would undo the crossover.
+    candles.append({"time": OPEN_TIME.isoformat(), "open": 98, "high": 98, "low": 80, "close": 80, "volume": 1000})
+    broker.candles = candles
+    w = await started(make({"signal_source": "rules", "anthropic_key": ""}, broker=broker, decide=None))
+    assert len(w.closed_candles(candles)) == len(candles) - 1
+    await w.analyse("RELIANCE")
+    # The forming candle's crash would have stopped the BUY; it is ignored, so the BUY goes in.
+    assert broker.calls[0][:3] == ("entry", "RELIANCE", "BUY")
+
+
+async def test_rules_hold_is_not_saved_every_five_minutes():
+    class Store:
+        def __init__(self):
+            self.signals = []
+
+        async def add_signal(self, data):
+            self.signals.append(data)
+            return "s1"
+
+    broker = FakeBroker()     # flat candles: no crossover
+    w = make({"signal_source": "rules", "anthropic_key": ""}, broker=broker, decide=None)
+    w.store = Store()
+    await started(w)
+    await w.analyse("RELIANCE")
+    assert w.last_signal["action"] == "HOLD" and w.store.signals == []
+
+
+async def test_paper_close_records_estimated_charges():
+    saved = {}
+
+    class Store:
+        async def add_signal(self, data):
+            return "s1"
+
+        async def update_signal(self, *a, **k):
+            pass
+
+        async def add_trade(self, data):
+            return "t1"
+
+        async def update_trade(self, trade_id, **changes):
+            saved.update(changes)
+
+    w = make()
+    w.store = Store()
+    await started(w)
+    await w.analyse("RELIANCE")
+    await w.check_exits("RELIANCE", 106.5)
+    assert saved["status"] == "closed" and saved["pnl"] == 750.0 and saved["charges"] > 0
+    assert w.risk.realised_pnl == round(750.0 - saved["charges"], 2)
+
+
+async def test_ai_key_only_needed_in_ai_mode():
+    base = {"kite_api_key": "a", "kite_access_token": "b", "watchlist": ["X"], "capital": 1, "max_capital": 1,
+            "max_daily_loss": 1, "risk_per_trade_pct": 1, "max_positions": 1, "analysis_interval_minutes": 5,
+            "trade_mode": "paper", "approval_mode": "always"}
+    assert validate_config({**base, "signal_source": "rules"}) == []
+    assert any("Anthropic" in p for p in validate_config({**base, "signal_source": "ai"}))

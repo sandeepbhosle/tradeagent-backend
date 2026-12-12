@@ -16,14 +16,16 @@ import asyncio
 import logging
 import time as _time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from app.trading import charges as charges_mod
 from app.trading import decision as decision_mod
+from app.trading import strategy as strategy_mod
 from app.trading.broker import DONE, Broker, Instrument, LiveBroker, PaperBroker, opposite
 from app.trading.rules import (IST, NO_ENTRY_AFTER, Candle, RiskGuard, ema, market_open, now_ist, parse_hhmm,
                                position_size, rsi, to_ist, trade_pnl, vwap)
@@ -33,6 +35,8 @@ logger = logging.getLogger("tradeagent.worker")
 CANDLE_SECONDS = 300   # 5-minute candles, the same as the broker's history
 
 DEFAULTS = {
+    "signal_source": "rules",           # rules (the backtested strategy) / ai
+    "strategy": {},                     # StrategyParams overrides, e.g. {"reward_risk": 2.5}
     "trade_mode": "paper",              # paper / live
     "approval_mode": "always",          # always / auto (auto is refused for live)
     "claude_model": decision_mod.DEFAULT_MODEL,
@@ -68,8 +72,10 @@ def validate_config(config: dict) -> list[str]:
         problems.append("Live trading needs your approval on every trade (approval_mode=always)")
     if not (config.get("kite_api_key") and config.get("kite_access_token")):
         problems.append("Add the Kite API key and today's access token: prices come from Kite, also for paper trading")
-    if not config.get("anthropic_key"):
-        problems.append("Add an Anthropic API key")
+    if config.get("signal_source", "rules") not in ("rules", "ai"):
+        problems.append("signal_source must be rules or ai")
+    if config.get("signal_source") == "ai" and not config.get("anthropic_key"):
+        problems.append("Add an Anthropic API key (or use signal_source=rules)")
     if not config.get("watchlist"):
         problems.append("Add at least one NSE stock to the watchlist (for example RELIANCE)")
     for k in ("capital", "max_capital", "max_daily_loss", "risk_per_trade_pct"):
@@ -177,7 +183,7 @@ class AgentWorker:
         self.risk.roll_day(self.clock())
         if self.broker is None:
             self.broker = self._make_broker()
-        if self._decide is None:
+        if self._decide is None and self.config["signal_source"] == "ai":
             self._decide = self._make_decider()
 
         await self._load_instruments()
@@ -185,8 +191,12 @@ class AgentWorker:
 
         self.scheduler = AsyncIOScheduler(timezone=IST)
         interval = int(self.config["analysis_interval_minutes"])
-        self.scheduler.add_job(self.run_analysis, CronTrigger(day_of_week="mon-fri", hour="9-15", minute=f"*/{interval}", timezone=IST),
+        # A few seconds after each candle closes, so the broker's history includes it.
+        self.scheduler.add_job(self.run_analysis, CronTrigger(day_of_week="mon-fri", hour="9-15", minute=f"*/{interval}",
+                                                              second=5, timezone=IST),
                                id=f"analysis_{self.user_id}", max_instances=1, coalesce=True)
+        self.scheduler.add_job(self.daily_summary, CronTrigger(day_of_week="mon-fri", hour=15, minute=35, timezone=IST),
+                               id=f"summary_{self.user_id}")
         sq = parse_hhmm(self.config["squareoff_time"], parse_hhmm("15:10", NO_ENTRY_AFTER))
         self.scheduler.add_job(self.squareoff, CronTrigger(day_of_week="mon-fri", hour=sq.hour, minute=sq.minute, timezone=IST),
                                id=f"squareoff_{self.user_id}")
@@ -340,28 +350,35 @@ class AgentWorker:
             await self.step("warn", "RISK", f"{symbol}: {why}")
             return   # no AI call when no trade could be taken
 
-        candles = self.candles[symbol].last_n(50) if symbol in self.candles else []
-        if len(candles) < 12:
-            try:
-                candles = await self.broker.history(self.instruments[symbol].token)
-            except Exception as e:
-                logger.warning(f"[{self.user_id}] history for {symbol} failed: {e}")
+        try:
+            candles = self.closed_candles(await self.broker.history(self.instruments[symbol].token))
+        except Exception as e:
+            logger.warning(f"[{self.user_id}] history for {symbol} failed: {e}")
+            candles = []
         if len(candles) < 12:
             await self.step("warn", "DATA", f"{symbol}: not enough candles yet.")
             return
 
-        closes = [c["close"] for c in candles]
-        indicators = {"ema9": ema(closes, 9), "ema21": ema(closes, 21), "vwap": vwap(candles), "rsi": rsi(closes)}
-        news = await self._news(symbol) if self._news else "No news feed configured."
-        prompt = decision_mod.build_prompt(symbol, to_ist(self.clock()).strftime("%H:%M"), candles, indicators, news)
-        await self.step("think", "AI", f"{symbol}: asking for a view")
-        d = await self._decide(prompt)
+        rules = self.config["signal_source"] == "rules"
+        if rules:
+            # The same function the backtest runs. Entry at the current price (the backtest uses the next open).
+            d = strategy_mod.evaluate(candles, strategy_mod.StrategyParams.from_dict(self.config["strategy"]),
+                                      entry_price=self.last_price.get(symbol))
+        else:
+            closes = [c["close"] for c in candles[-50:]]
+            indicators = {"ema9": ema(closes, 9), "ema21": ema(closes, 21), "vwap": vwap(candles[-50:]), "rsi": rsi(closes)}
+            news = await self._news(symbol) if self._news else "No news feed configured."
+            prompt = decision_mod.build_prompt(symbol, to_ist(self.clock()).strftime("%H:%M"), candles[-50:], indicators, news)
+            await self.step("think", "AI", f"{symbol}: asking for a view")
+            d = await self._decide(prompt)
 
-        signal = {**d, "symbol": symbol, "qty": 0, "created_at": self.clock().isoformat()}
+        signal = {k: d[k] for k in ("action", "entry", "target", "sl", "confidence", "reasoning")}
+        signal.update({"symbol": symbol, "qty": 0, "source": self.config["signal_source"], "created_at": self.clock().isoformat()})
         self.last_signal = signal
         if d["action"] == "HOLD":
             signal["status"] = "hold"
-            signal["id"] = await self._save("add_signal", signal)
+            if not rules:          # the AI's reasoning is worth keeping; the rule's "no crossover" every 5 minutes is not
+                signal["id"] = await self._save("add_signal", signal)
             await self.emit("signal", signal)
             await self.step("decide", "HOLD", f"{symbol}: {d['reasoning']}")
             return
@@ -551,13 +568,17 @@ class AgentWorker:
         if pos.status != "open":
             return
         pnl = trade_pnl(pos.side, pos.qty, pos.entry, price)
+        cost = charges_mod.for_trade(pos.side, pos.qty, pos.entry, price)
         pos.status = "closed"
         if not self.live:
-            self.risk.realised_pnl += pnl
+            self.risk.realised_pnl += pnl - cost       # paper: the same charges the backtest takes
         self._mark_to_market()
-        await self._save("update_trade", pos.trade_id, status="closed", exit_price=price, exit_reason=reason, pnl=pnl)
-        await self.emit("trade_closed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "exit": price, "reason": reason, "pnl": pnl})
-        await self.step("exec", "CLOSED", f"{pos.symbol} closed at ₹{price:,.2f} ({reason}): P&L ₹{pnl:,.2f}")
+        await self._save("update_trade", pos.trade_id, status="closed", exit_price=price, exit_reason=reason,
+                         pnl=pnl, charges=cost)
+        await self.emit("trade_closed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "exit": price, "reason": reason,
+                                         "pnl": pnl, "charges": cost, "net_pnl": round(pnl - cost, 2)})
+        await self.step("exec", "CLOSED", f"{pos.symbol} closed at ₹{price:,.2f} ({reason}): "
+                                          f"P&L ₹{pnl:,.2f}, charges ₹{cost:,.2f} (estimate)")
 
     async def reconcile(self):
         """Live: notice stops that the broker filled."""
@@ -596,6 +617,27 @@ class AgentWorker:
             if pos.status == "open":
                 await self.exit_position(pos, "squareoff")
         await self.step("exec", "SQUAREOFF", "Square-off done.")
+
+    def closed_candles(self, candles: list[dict]) -> list[dict]:
+        """Drops the candle that is still forming: the backtest only ever sees closed candles."""
+        now = self.clock()
+        out = []
+        for c in candles:
+            t = c["time"] if isinstance(c["time"], datetime) else datetime.fromisoformat(str(c["time"]))
+            if to_ist(t) + timedelta(seconds=CANDLE_SECONDS) <= to_ist(now):
+                out.append(c)
+        return out
+
+    async def daily_summary(self):
+        if not self.store:
+            return
+        try:
+            from app.trading.journal import day_summary
+            summary = await day_summary(self.user_id, to_ist(self.clock()).date())
+        except Exception as e:
+            logger.warning(f"[{self.user_id}] daily summary failed: {e}")
+            return
+        await self.emit("daily_summary", summary)
 
     # ---------------------------------------------------------------- dashboard
 

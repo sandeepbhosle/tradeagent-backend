@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import agents, alerts, auth, billing, signals, users
+from app.api import agents, alerts, auth, billing, research, signals, users
 from app.config import get_settings
 from app.models.database import init_db
 from app.security import user_id_from_token
@@ -44,6 +44,7 @@ app.include_router(agents.router,  prefix="/api/agents",  tags=["Agents"])
 app.include_router(billing.router, prefix="/api/billing", tags=["Billing"])
 app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(alerts.router,  prefix="/api/alerts",  tags=["Alerts"])
+app.include_router(research.router, prefix="/api",        tags=["Backtest and journal"])
 
 
 @app.websocket("/ws/{user_id}")

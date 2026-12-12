@@ -85,7 +85,7 @@ def test_settings_are_validated(client):
 def test_agent_will_not_start_without_keys(client):
     reply = register(client).json()
     r = client.post(f"/api/agents/start/{reply['user_id']}", json={}, headers=auth(reply["token"]))
-    assert r.status_code == 400 and "Anthropic" in r.json()["detail"]
+    assert r.status_code == 400 and "Kite" in r.json()["detail"]
 
 
 def test_websocket_needs_the_users_token(client):

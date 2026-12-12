@@ -8,7 +8,7 @@ logger = logging.getLogger("tradeagent.store")
 
 SIGNAL_FIELDS = {"symbol", "action", "entry", "target", "sl", "qty", "confidence", "reasoning", "status", "status_note", "executed"}
 TRADE_FIELDS = {"signal_id", "mode", "symbol", "side", "qty", "entry_price", "sl", "target", "exit_price",
-                "exit_reason", "pnl", "entry_order_id", "sl_order_id", "status", "closed_at"}
+                "exit_reason", "pnl", "charges", "entry_order_id", "sl_order_id", "status", "closed_at"}
 
 
 class Store:

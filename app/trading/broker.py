@@ -43,7 +43,7 @@ class Broker:
     async def order(self, order_id: str) -> OrderState: ...
     async def cancel(self, order_id: str) -> None: ...
     async def day_pnl(self) -> Optional[float]: ...
-    async def history(self, token: int, minutes: int = 300) -> list[dict]: ...
+    async def history(self, token: int, days: int = 5) -> list[dict]: ...
 
 
 def opposite(side: str) -> str:
@@ -114,11 +114,12 @@ class LiveBroker(Broker):
         pos = await self._call(self.kite.positions)
         return round(sum(float(p.get("m2m") or p.get("pnl") or 0) for p in pos.get("day", [])), 2)
 
-    async def history(self, token, minutes=300):
+    async def history(self, token, days=5):
         to = datetime.now()
-        rows = await self._call(self.kite.historical_data, token, to - timedelta(minutes=minutes), to, "5minute")
-        return [{"time": str(c["date"]), "open": c["open"], "high": c["high"], "low": c["low"],
-                 "close": c["close"], "volume": c["volume"]} for c in rows[-50:]]
+        rows = await self._call(self.kite.historical_data, token, to - timedelta(days=days), to, "5minute")
+        return [{"time": c["date"].isoformat() if hasattr(c["date"], "isoformat") else str(c["date"]),
+                 "open": c["open"], "high": c["high"], "low": c["low"],
+                 "close": c["close"], "volume": c["volume"]} for c in rows[-200:]]
 
 
 class PaperBroker(Broker):
@@ -159,5 +160,5 @@ class PaperBroker(Broker):
     async def day_pnl(self):
         return None   # the worker's own book is the truth in paper mode
 
-    async def history(self, token, minutes=300):
-        return await self.data.history(token, minutes) if self.data else []
+    async def history(self, token, days=5):
+        return await self.data.history(token, days) if self.data else []
