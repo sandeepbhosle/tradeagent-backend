@@ -9,6 +9,6 @@ if __name__ == "__main__":
         "app.main:app",
         host="0.0.0.0",
         port=port,
-        workers=2,
+        workers=1,   # one process: the agents live in its memory
         reload=False,
     )

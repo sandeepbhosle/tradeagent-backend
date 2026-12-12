@@ -1,6 +1,9 @@
 import logging
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+
+from app.models.database import User
+from app.security import current_user, same_user
 
 logger = logging.getLogger("tradeagent.alerts")
 router = APIRouter()
@@ -16,7 +19,7 @@ class AlertTestRequest(BaseModel):
 
 
 @router.post("/test")
-async def test_alert(req: AlertTestRequest):
+async def test_alert(req: AlertTestRequest, user: User = Depends(current_user)):
     from app.services.notifier import AlertService
     config = {
         "alert_channel":        req.channel,
@@ -32,5 +35,7 @@ async def test_alert(req: AlertTestRequest):
 
 
 @router.post("/save/{user_id}")
-async def save_alert_config(user_id: str, req: AlertTestRequest):
+async def save_alert_config(user_id: str, req: AlertTestRequest, user: User = Depends(current_user)):
+    # Alert settings are saved with the other settings (POST /api/users/keys/{user_id}).
+    same_user(user_id, user)
     return {"status": "saved", "channel": req.channel, "user_id": user_id}

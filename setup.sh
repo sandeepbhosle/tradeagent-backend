@@ -41,7 +41,7 @@ echo "Python packages installed."
 # 5. Environment file
 echo "[5/7] Setting up environment..."
 if [ ! -f .env ]; then
-    cp .env.example .env
+    cp env.example .env
     echo ""
     echo "*** ACTION NEEDED: Edit your .env file ***"
     echo "    nano /var/www/tradeagent_backend/.env"
@@ -60,7 +60,7 @@ After=network.target
 User=root
 WorkingDirectory=/var/www/tradeagent_backend
 EnvironmentFile=/var/www/tradeagent_backend/.env
-ExecStart=/var/www/tradeagent_backend/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+ExecStart=/var/www/tradeagent_backend/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 Restart=always
 RestartSec=5
 StandardOutput=journal

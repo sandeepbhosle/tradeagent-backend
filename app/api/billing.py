@@ -1,7 +1,10 @@
 import os
 import logging
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+
+from app.models.database import User
+from app.security import current_user
 
 logger = logging.getLogger("tradeagent.billing")
 router = APIRouter()
@@ -18,7 +21,7 @@ class CheckoutRequest(BaseModel):
 
 
 @router.post("/create-checkout")
-async def create_checkout(req: CheckoutRequest):
+async def create_checkout(req: CheckoutRequest, user: User = Depends(current_user)):
     stripe_key = os.getenv("STRIPE_SECRET_KEY", "")
     if not stripe_key:
         raise HTTPException(status_code=503, detail="Stripe not configured. Add STRIPE_SECRET_KEY.")
@@ -30,7 +33,7 @@ async def create_checkout(req: CheckoutRequest):
             line_items=[{"price": PRICE_IDS.get(req.plan, ""), "quantity": 1}],
             success_url=f"{os.getenv('APP_URL', 'https://stockbot.madcapmedia.in')}/dashboard?subscribed=1",
             cancel_url=f"{os.getenv('APP_URL', 'https://stockbot.madcapmedia.in')}/pricing",
-            client_reference_id=req.user_id,
+            client_reference_id=user.id,
         )
         return {"checkout_url": session.url}
     except Exception as e:
