@@ -40,11 +40,46 @@ class PortfolioParams:
         for k, v in (d or {}).items():
             if k not in names:
                 continue
-            out[k] = dict(v) if k == "group_caps" else type(getattr(base, k))(v)
+            out[k] = {**DEFAULT_GROUP_CAPS, **{g: float(c) for g, c in dict(v).items()}} if k == "group_caps" \
+                else type(getattr(base, k))(v)
         return cls(**out)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+LIMITS = {                                    # allowed ranges for settings typed in the dashboard
+    "sma_days": (20, 400), "momentum_days": (20, 504), "vol_days": (20, 252), "target_vol": (0.02, 0.30),
+    "max_weight": (0.05, 1.0), "rebalance_band": (0.005, 0.20), "rebalance_every": (1, 63),
+}
+
+
+def param_errors(d: dict | None) -> list[str]:
+    """Plain-language problems with user-supplied parameters (empty list when fine)."""
+    errors = []
+    for k, v in (d or {}).items():
+        if k == "group_caps":
+            if not isinstance(v, dict):
+                errors.append("group caps must be a mapping")
+                continue
+            for g, cap in v.items():
+                try:
+                    if not 0 <= float(cap) <= 1:
+                        errors.append(f"{g} cap must be between 0% and 100%")
+                except (TypeError, ValueError):
+                    errors.append(f"{g} cap is not a number")
+            continue
+        if k not in LIMITS:
+            continue
+        lo, hi = LIMITS[k]
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            errors.append(f"{k} is not a number")
+            continue
+        if not lo <= x <= hi:
+            errors.append(f"{k} must be between {lo} and {hi}")
+    return errors
 
 
 def target_weights(prices: np.ndarray, assets: list[Asset], p: PortfolioParams) -> tuple[np.ndarray, list[dict]]:

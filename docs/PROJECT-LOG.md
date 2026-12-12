@@ -5,6 +5,38 @@ show only that the code works. They say nothing about future returns.
 
 ---
 
+## 12 Dec 2026 · US settings form in the dashboard
+
+**Built**
+- *Settings → US portfolio (Interactive Brokers)*. The form groups the settings into:
+  - switch and mode, and approval;
+  - IB Gateway host, port, client id and account;
+  - ETF list;
+  - strategy: trend average, momentum, volatility window, target volatility, maximum per ETF, band, rebalance days;
+  - group caps;
+  - cash parking and buffer.
+- Buttons: **Save**, **Test connection** (read only), **Backtest (IBKR prices)** and **Backtest (saved prices)**. Results are shown inline with a link to the backtest note.
+- Switching to live opens a dialog. You must type `LIVE` before the save goes through. The port moves 4002 ↔ 4001 with the mode.
+- An *Add a remittance (LRS)* box, with a warning when the yearly limit would be passed.
+- A *US settings…* button on the US portfolio and Remittances notes, and an "Open US settings" command in the palette.
+- Server-side range checks for the strategy values and tickers, on both settings and backtests. When only some group caps are sent through the API, the missing ones keep their defaults instead of being dropped.
+
+**Bug fixed (existing, India form too)**
+- Any live message from the server caused a refresh that redrew the Settings page and wiped what was being typed. A background refresh now leaves the Settings page alone.
+- Saved key fields are now cleared after saving, and their placeholder shows "saved ✓".
+
+**Checks**
+- 141 tests passed (**measured**).
+- Browser check on desktop (1440 px) and phone (390 px), no gateway running:
+  - no console errors and no sideways scroll;
+  - a bad ticker is caught;
+  - typing survives a refresh;
+  - the live dialog keeps its button disabled until `LIVE` is typed;
+  - Test connection shows a clear "Cannot reach IB Gateway" message;
+  - a remittance saves (**measured**).
+
+---
+
 ## 12 Dec 2026 · Stage A: US ETF portfolio through Interactive Brokers (commit 95e86a5)
 
 **Decision.** Stage A of the US plan runs on our own money, sent under LRS (up to USD 250,000 per person

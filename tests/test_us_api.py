@@ -101,3 +101,17 @@ def test_backtest_from_saved_closes(client, tmp_path, monkeypatch):
     notes = {n["id"]: n for n in client.get(f"/api/vault/{uid}", headers=h).json()["notes"]}
     assert f"us-backtest/{body['id']}" in notes
     assert not any(k.startswith("backtest/") for k in notes)          # not shown as an India backtest
+
+
+def test_settings_reject_out_of_range_values(client):
+    uid, h = login(client)
+    r = client.post(f"/api/us/settings/{uid}", json={"params": {"target_vol": 0.9}}, headers=h)
+    assert r.status_code == 400 and "target_vol" in r.json()["detail"]
+    r = client.post(f"/api/us/settings/{uid}", json={"params": {"group_caps": {"crypto": 1.5}}}, headers=h)
+    assert r.status_code == 400 and "crypto" in r.json()["detail"]
+    r = client.post(f"/api/us/settings/{uid}", json={"symbols": ["SPY", "DROP TABLE"]}, headers=h)
+    assert r.status_code == 400
+    r = client.post(f"/api/us/backtest/{uid}", json={"source": "cache", "params": {"sma_days": 5}}, headers=h)
+    assert r.status_code == 400
+    ok = client.post(f"/api/us/settings/{uid}", json={"params": {"target_vol": 0.12, "group_caps": {"crypto": 0.1}}}, headers=h)
+    assert ok.status_code == 200 and ok.json()["settings"]["params"]["group_caps"] == {"crypto": 0.1, "equity": 0.7, "bonds": 0.6, "real": 0.4}
