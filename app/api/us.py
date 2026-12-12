@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import logging
 from datetime import date, datetime, timedelta
 
@@ -18,7 +19,7 @@ from app.us import backtest as us_backtest
 from app.us import guard, nyse
 from app.us.ibkr import IBKRClient, IBKRError, read_csv
 from app.us.runner import UsRunner, clean_settings, load_settings, plan_dict, save_settings
-from app.us.strategy import PortfolioParams
+from app.us.strategy import PortfolioParams, param_errors
 from app.us.universe import CASH, universe_from
 
 logger = logging.getLogger("tradeagent.us.api")
@@ -65,6 +66,12 @@ async def set_settings(user_id: str, body: UsSettingsIn, user: User = Depends(cu
     same_user(user_id, user)
     if not _private_host(body.ibkr_host):
         raise HTTPException(400, "IB Gateway must run on this machine or your private network")
+    bad = [x for x in body.symbols if not re.fullmatch(r"[A-Za-z][A-Za-z.]{0,7}", x.strip())]
+    if bad:
+        raise HTTPException(400, f"Not a US ticker: {', '.join(bad[:5])}")
+    problems = param_errors(body.params)
+    if problems:
+        raise HTTPException(400, "; ".join(problems))
     old = await load_settings(user.id)
     if body.mode == "live" and old["mode"] != "live" and not body.confirm_live:
         raise HTTPException(400, "Switching to live trading needs confirm_live: true")
@@ -203,6 +210,9 @@ class UsBacktestIn(BaseModel):
 async def run_backtest(user_id: str, req: UsBacktestIn, user: User = Depends(current_user),
                        session: AsyncSession = Depends(get_session)):
     same_user(user_id, user)
+    problems = param_errors(req.params)
+    if problems:
+        raise HTTPException(400, "; ".join(problems))
     s = await load_settings(user.id)
     assets = universe_from(req.symbols or s["symbols"])
     params = PortfolioParams.from_dict(req.params or s["params"])

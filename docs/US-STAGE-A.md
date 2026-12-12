@@ -45,16 +45,22 @@ No borrowing, no short selling, no options or futures. NEXUS enforces this in co
 
 ## Switching it on
 
-1. In the dashboard API (`/docs`), call `POST /api/us/settings/{you}` with:
-   `{"mode": "paper", "ibkr_port": 4002, "us_enabled": false}`
-2. `POST /api/us/test/{you}` should return your `DU…` account and its value. Nothing is placed by this call.
-3. `POST /api/us/backtest/{you}` (`{"source": "ibkr"}`) downloads about 12 years of adjusted daily closes and runs the full check. Read the verdict in *US backtests*.
-4. Set `us_enabled: true`. Plans then appear every evening in *US plans*. Approve them for a few weeks in paper.
+Everything below is on the dashboard: **Settings → US portfolio (Interactive Brokers)**. The *US settings…* button on the US portfolio note takes you straight there.
+
+1. Leave *Run the daily cycle* unticked. Set mode **paper** and port **4002**, then click **Save US settings**.
+2. Click **Test connection**. It should show your `DU…` account, its value and your holdings. Nothing is placed.
+3. Click **Backtest (IBKR prices)**. This downloads about 12 years of adjusted daily closes and runs the full check. The verdict appears under the buttons and in *US backtests*.
+4. Tick *Run the daily cycle* and save. Plans then appear every evening in *US plans*. Approve them for a few weeks in paper.
 5. Going live:
    * Fund the account under LRS.
-   * Log IB Gateway in to the live account on port 4001.
-   * Save settings with `"mode": "live", "ibkr_port": 4001, "confirm_live": true`.
-   * Keep `approval: "always"` at first. Automatic approval in live also needs a passed backtest for the same settings, plus `live_auto_confirmed: true`.
+   * Log IB Gateway in to the live account.
+   * Choose mode **live**. The port changes to 4001 on its own.
+   * Save, and type `LIVE` in the confirmation box.
+   * Keep approval on *I approve each plan* at first. Automatic approval in live needs a passed backtest for the same settings, plus the extra tick box.
+
+The form checks every value before saving: ticker format, and the ranges for days, percentages and caps. The server checks them again.
+Add remittances in the *Add a remittance (LRS)* box on the same page.
+The same settings can also be set through the API: `POST /api/us/settings/{you}`.
 
 ## The LRS ledger
 

@@ -104,7 +104,10 @@ async function refresh(quiet = true) {
     const { notes } = await api(`/api/vault/${S.uid}`);
     S.notes = new Map(notes.map((n) => [n.id, n]));
     S.refreshedAt = new Date();
-    renderTree(); renderTabs(); renderView(); renderRight(); renderStatus();
+    renderTree(); renderTabs();
+    // The settings page holds forms: a background refresh must never wipe what is being typed.
+    if (!(S.active === "settings" && $("#view .settings-page"))) renderView();
+    renderRight(); renderStatus();
     if (!quiet) toast("Refreshed");
   } catch (err) { toast(err.message, "bad"); }
 }
@@ -236,6 +239,7 @@ function renderView() {
   kids.push(h("div", { class: "crumb" }, n.folder ? `${n.folder} / ` : "", n.type));
   kids.push(h("h1", {}, n.title));
   if (n.id === "home") kids.push(homeActions());
+  if (n.id === "us" || n.id === "remittances") kids.push(h("div", { class: "actions" }, h("button", { class: "btn", on: { click: openUsSettings } }, "US settings…")));
   if (n.type === "strategy" || n.folder === "Backtests") kids.push(h("div", { class: "actions" }, h("button", { class: "btn", on: { click: backtestDialog } }, "Run a backtest…")));
   kids.push(propsBlock(n.props));
   for (const sec of n.sections) kids.push(section(sec));
@@ -418,12 +422,193 @@ async function renderSettings(view) {
       else if (key === "watchlist") body[key] = input.value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
       else body[key] = input.value;
     }
-    try { await api(`/api/users/keys/${S.uid}`, { method: "POST", body: JSON.stringify(body) }); toast("Settings saved", "good"); refresh(); }
+    try {
+      await api(`/api/users/keys/${S.uid}`, { method: "POST", body: JSON.stringify(body) }); toast("Settings saved", "good");
+      for (const [input, type] of Object.values(inputs)) if (type === "password" && input.value) { input.value = ""; input.placeholder = "saved ✓"; }
+      refresh();
+    }
     catch (err) { toast(err.message, "bad"); }
   } } }, sets, h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, "Save settings")));
-  view.replaceChildren(h("div", { class: "note" }, h("h1", {}, "Settings"),
-    h("div", { class: "callout" }, "Changing the strategy or watchlist needs a new validation before any automatic live orders."), form));
+  const us = h("div", { id: "us-settings" }, h("p", { class: "muted" }, "Loading US settings…"));
+  view.replaceChildren(h("div", { class: "note settings-page" }, h("h1", {}, "Settings"),
+    h("h2", {}, "India (Zerodha)"),
+    h("div", { class: "callout" }, "Changing the strategy or watchlist needs a new validation before any automatic live orders."), form,
+    h("h2", { id: "us" }, "US portfolio (Interactive Brokers)"), us));
+  renderUsSettings(us);
 }
+
+// ------------------------------------------------------------------ US settings
+function openUsSettings() {
+  open("settings", true);
+  let tries = 0;
+  const jump = () => { const el = $("#us"); if (el) el.scrollIntoView({ block: "start" }); else if (++tries < 20) setTimeout(jump, 150); };
+  setTimeout(jump, 50);
+}
+const US_DEFAULT_ETFS = "SPY, QQQ, IWM, EFA, EEM, TLT, IEF, GLD, DBC, VNQ, IBIT, ETHA";
+const US_PORTS = { paper: 4002, live: 4001 };
+async function renderUsSettings(box) {
+  let got;
+  try { got = await api(`/api/us/settings/${S.uid}`); } catch (err) { fill(box, h("p", { class: "muted" }, err.message)); return; }
+  if (!box.isConnected) return;
+  const st = got.settings, p = st.params || {}, caps = p.group_caps || {};
+  const num = (v, attrs = {}) => h("input", { type: "number", step: "any", value: v ?? "", ...attrs });
+  const pct = (v) => (v == null ? "" : +(v * 100).toFixed(2));
+  const f = {
+    enabled: h("input", { type: "checkbox", checked: st.us_enabled }),
+    mode: h("select", {}, ["paper", "live"].map((o) => h("option", { value: o, selected: st.mode === o }, o))),
+    approval: h("select", {}, [["always", "I approve each plan"], ["auto", "Automatic"]].map(([v, t]) => h("option", { value: v, selected: st.approval === v }, t))),
+    liveAuto: h("input", { type: "checkbox", checked: st.live_auto_confirmed }),
+    host: h("input", { value: st.ibkr_host, maxlength: "100" }),
+    port: num(st.ibkr_port, { min: "1", max: "65535", step: "1" }),
+    client: num(st.ibkr_client_id, { min: "0", max: "999", step: "1" }),
+    account: h("input", { value: st.ibkr_account, maxlength: "20", placeholder: "optional, e.g. DU1234567" }),
+    symbols: h("input", { value: (st.symbols || []).join(", "), placeholder: US_DEFAULT_ETFS }),
+    sma: num(p.sma_days, { min: "20", max: "400", step: "1" }),
+    mom: num(p.momentum_days, { min: "20", max: "504", step: "1" }),
+    vol: num(p.vol_days, { min: "20", max: "252", step: "1" }),
+    tvol: num(pct(p.target_vol), { min: "2", max: "30" }),
+    maxw: num(pct(p.max_weight), { min: "5", max: "100" }),
+    band: num(pct(p.rebalance_band), { min: "0.5", max: "20" }),
+    every: num(p.rebalance_every, { min: "1", max: "63", step: "1" }),
+    crypto: num(pct(caps.crypto), { min: "0", max: "100" }), equity: num(pct(caps.equity), { min: "0", max: "100" }),
+    bonds: num(pct(caps.bonds), { min: "0", max: "100" }), real: num(pct(caps.real), { min: "0", max: "100" }),
+    park: h("input", { type: "checkbox", checked: st.park_cash }),
+    buffer: num(st.cash_buffer_pct, { min: "0", max: "10" }),
+  };
+  const lab = (text, input) => h("label", {}, text, input);
+  const tick = (input, text) => h("label", { class: "tick" }, input, text);
+  const status = h("div", { class: "callout", "aria-live": "polite" },
+    st.us_enabled ? `Switched on (${st.mode}). ${got.running ? "The daily cycle is running." : "The daily cycle is not running."}`
+      : "Switched off: no plans are made and nothing is placed.");
+  const liveRow = tick(f.liveAuto, "Allow automatic approval in live (also needs a PASSED US backtest for these settings)");
+  const showLive = () => { liveRow.hidden = !(f.mode.value === "live" && f.approval.value === "auto"); };
+  f.mode.addEventListener("change", () => {
+    const other = f.mode.value === "live" ? "paper" : "live";
+    if (Number(f.port.value) === US_PORTS[other]) f.port.value = US_PORTS[f.mode.value];
+    showLive();
+  });
+  f.approval.addEventListener("change", showLive);
+  showLive();
+
+  function body() {
+    const n = (el) => Number(el.value);
+    const errs = [];
+    const need = (el, name) => { if (el.value === "" || !el.checkValidity()) errs.push(`${name}: ${el.validationMessage || "needed"}`); };
+    [[f.port, "Port"], [f.client, "Client id"], [f.sma, "Trend average"], [f.mom, "Momentum"], [f.vol, "Volatility window"],
+      [f.tvol, "Target volatility"], [f.maxw, "Max per ETF"], [f.band, "Band"], [f.every, "Rebalance every"],
+      [f.crypto, "Crypto cap"], [f.equity, "Equity cap"], [f.bonds, "Bonds cap"], [f.real, "Real assets cap"], [f.buffer, "Cash buffer"]]
+      .forEach(([el, name]) => need(el, name));
+    const symbols = f.symbols.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+    const bad = symbols.filter((x) => !/^[A-Z][A-Z.]{0,7}$/.test(x));
+    if (bad.length) errs.push(`Not a ticker: ${bad.join(", ")}`);
+    if (errs.length) throw new Error(errs.join(" · "));
+    return {
+      us_enabled: f.enabled.checked, mode: f.mode.value, approval: f.approval.value,
+      live_auto_confirmed: f.mode.value === "live" && f.approval.value === "auto" && f.liveAuto.checked,
+      ibkr_host: f.host.value.trim(), ibkr_port: n(f.port), ibkr_client_id: n(f.client), ibkr_account: f.account.value.trim().toUpperCase(),
+      symbols, park_cash: f.park.checked, cash_buffer_pct: n(f.buffer),
+      params: { sma_days: n(f.sma), momentum_days: n(f.mom), vol_days: n(f.vol), target_vol: n(f.tvol) / 100,
+        max_weight: n(f.maxw) / 100, rebalance_band: n(f.band) / 100, rebalance_every: n(f.every),
+        group_caps: { crypto: n(f.crypto) / 100, equity: n(f.equity) / 100, bonds: n(f.bonds) / 100, real: n(f.real) / 100 } },
+    };
+  }
+  async function save(b) {
+    try {
+      const r = await api(`/api/us/settings/${S.uid}`, { method: "POST", body: JSON.stringify(b) });
+      toast(r.settings.us_enabled ? `US settings saved · ${r.settings.mode} · daily cycle ${r.running ? "running" : "stopped"}` : "US settings saved · switched off", "good");
+      refresh(); renderUsSettings(box);
+    } catch (err) { toast(err.message, "bad"); }
+  }
+  function liveDialog(b) {
+    const typed = h("input", { "aria-label": "Type LIVE to confirm", autocomplete: "off" });
+    const go = h("button", { class: "btn danger", type: "submit", disabled: true }, "Switch to live");
+    typed.addEventListener("input", () => { go.disabled = typed.value.trim() !== "LIVE"; });
+    modal([h("h3", {}, "Switch the US portfolio to live?"),
+      h("p", {}, "Orders will go to your real IBKR account with real money. IB Gateway must be logged in to the live account (port 4001), and the account must be a cash account funded under LRS."),
+      h("form", { class: "f", on: { submit: async (e) => { e.preventDefault(); if (typed.value.trim() !== "LIVE") return; closeModal(); await save({ ...b, confirm_live: true }); } } },
+        h("label", {}, "Type LIVE to confirm", typed),
+        h("div", { class: "actions" }, go, h("button", { class: "btn", type: "button", on: { click: closeModal } }, "Cancel")))]);
+  }
+  const form = h("form", { class: "f", on: { submit: async (e) => {
+    e.preventDefault();
+    let b;
+    try { b = body(); } catch (err) { toast(err.message, "bad"); return; }
+    if (b.mode === "live" && st.mode !== "live") { liveDialog(b); return; }
+    await save(b);
+  } } },
+    h("fieldset", {}, h("legend", {}, "Switch and mode"),
+      tick(f.enabled, "Run the daily cycle (plan after the US close, orders before the next close)"),
+      lab("Mode", f.mode), lab("Approval", f.approval), liveRow,
+      h("p", { class: "hint" }, "Start in paper. Switching to live asks you to type LIVE.")),
+    h("fieldset", {}, h("legend", {}, "IB Gateway connection"),
+      lab("Host", f.host), lab("Port", f.port), lab("Client id", f.client), lab("Account id", f.account),
+      h("p", { class: "hint" }, "IB Gateway: paper 4002, live 4001 (TWS: 7497 / 7496). Your IBKR password goes only into IB Gateway, never here. The host must be this machine or your private network.")),
+    h("fieldset", {}, h("legend", {}, "ETFs"),
+      h("label", { class: "wide" }, "Tickers, comma-separated (empty = default list)", f.symbols),
+      h("p", { class: "hint" }, "Known groups: equity SPY QQQ IWM EFA EEM · bonds TLT IEF · real GLD DBC VNQ · crypto IBIT ETHA. Other tickers count as equity. Idle cash goes into SGOV.")),
+    h("fieldset", {}, h("legend", {}, "Strategy"),
+      lab("Trend average (days)", f.sma), lab("Momentum look-back (days)", f.mom), lab("Volatility window (days)", f.vol),
+      lab("Target volatility % a year", f.tvol), lab("Max per ETF %", f.maxw), lab("Rebalance band %", f.band),
+      lab("Rebalance every (trading days)", f.every),
+      h("p", { class: "hint" }, "Changing any of these changes the settings id: run a new US backtest before automatic live approval.")),
+    h("fieldset", {}, h("legend", {}, "Group caps (% of the portfolio)"),
+      lab("Crypto", f.crypto), lab("Equity", f.equity), lab("Bonds", f.bonds), lab("Real assets", f.real)),
+    h("fieldset", {}, h("legend", {}, "Cash"),
+      tick(f.park, "Keep idle cash in SGOV (T-bills)"), lab("Cash buffer %", f.buffer)),
+    h("div", { class: "actions" },
+      h("button", { class: "btn primary", type: "submit" }, "Save US settings"),
+      h("button", { class: "btn", type: "button", on: { click: testIbkr } }, "Test connection"),
+      h("button", { class: "btn", type: "button", on: { click: () => usBacktest("ibkr") } }, "Backtest (IBKR prices)"),
+      h("button", { class: "btn", type: "button", on: { click: () => usBacktest("cache") } }, "Backtest (saved prices)")));
+  const result = h("div", { "aria-live": "polite" });
+
+  async function testIbkr() {
+    fill(result, h("p", { class: "muted" }, "Connecting to IB Gateway… (uses the saved settings)"));
+    try {
+      const r = await api(`/api/us/test/${S.uid}`, { method: "POST", body: "{}" });
+      if (!r.ok && r.error) { fill(result, h("div", { class: "callout danger" }, r.error)); return; }
+      const pos = Object.entries(r.positions || {});
+      fill(result, h("div", { class: `callout${r.ok ? "" : " danger"}` },
+        r.ok ? `Connected to ${r.account} (${r.mode}). Nothing was placed.` : r.problem),
+        h("div", { class: "kv" }, h("span", {}, "Account value ", h("b", {}, usd(r.nav))), h("span", {}, "Cash ", h("b", {}, usd(r.cash))),
+          h("span", {}, "Holdings ", h("b", {}, pos.length ? pos.map(([k, v]) => `${k} ${v.qty}`).join(", ") : "none"))));
+    } catch (err) { fill(result, h("div", { class: "callout danger" }, err.message)); }
+  }
+  async function usBacktest(source) {
+    fill(result, h("p", { class: "muted" }, "Running the US backtest on the saved settings… this can take a minute."));
+    try {
+      const r = await api(`/api/us/backtest/${S.uid}`, { method: "POST", body: JSON.stringify({ source }) });
+      const sm = r.summary || {};
+      fill(result, h("div", { class: `callout${r.validation.passed ? "" : " danger"}` },
+        `${r.validation.passed ? "PASSED" : "FAILED"} · ${r.first_day} to ${r.last_day} · yearly ${sm.cagr_pct}% · Sharpe ${sm.sharpe} · worst fall ${sm.max_drawdown_pct}%`),
+        r.missing_symbols?.length ? h("p", { class: "muted" }, `No prices for: ${r.missing_symbols.join(", ")}`) : null,
+        h("button", { class: "btn link", type: "button", on: { click: async () => { await refresh(); open(`us-backtest/${r.id}`); } } }, "Open the backtest note"));
+      refresh();
+    } catch (err) { fill(result, h("div", { class: "callout danger" }, err.message)); }
+  }
+
+  const rDate = h("input", { type: "date", max: new Date().toISOString().slice(0, 10), required: true });
+  const rUsd = num("", { min: "0.01", required: true }), rInr = num("", { min: "0" });
+  const rBank = h("input", { maxlength: "80" }), rNote = h("input", { maxlength: "300" });
+  const rem = h("form", { class: "f", on: { submit: async (e) => {
+    e.preventDefault();
+    if (!rDate.value || !(Number(rUsd.value) > 0)) { toast("Date and USD amount are needed", "bad"); return; }
+    try {
+      const r = await api(`/api/us/remittances/${S.uid}`, { method: "POST", body: JSON.stringify({
+        date: rDate.value, amount_usd: Number(rUsd.value), amount_inr: Number(rInr.value || 0), bank: rBank.value, note: rNote.value }) });
+      toast(r.warning || "Remittance saved", r.warning ? "bad" : "good");
+      [rUsd, rInr, rBank, rNote].forEach((x) => { x.value = ""; });
+      refresh();
+    } catch (err) { toast(err.message, "bad"); }
+  } } },
+    h("fieldset", {}, h("legend", {}, "Add a remittance (LRS)"),
+      lab("Date", rDate), lab("Amount USD", rUsd), lab("Amount INR (from the bank advice)", rInr), lab("Bank", rBank), lab("Note", rNote),
+      h("p", { class: "hint" }, "Counts towards USD 250,000 per financial year (April–March). See the Remittances (LRS) note.")),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "submit" }, "Add remittance")));
+
+  fill(box, status, form, result, rem);
+}
+function usd(x) { return x == null ? "—" : (x < 0 ? "-$" : "$") + Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
 // ------------------------------------------------------------------ right pane
 document.querySelectorAll("[data-rtab]").forEach((b) => b.addEventListener("click", () => {
@@ -565,7 +750,7 @@ function renderStatus() {
 // ------------------------------------------------------------------ commands & palette
 const COMMANDS = [
   ["Open Home", () => open("home")], ["Open graph view", () => open("graph", true)], ["Open approvals", () => open("approvals")],
-  ["Open settings", () => open("settings", true)], ["Start agent", () => agent("start")], ["Stop agent", () => agent("stop")],
+  ["Open settings", () => open("settings", true)], ["Open US settings", openUsSettings], ["Start agent", () => agent("start")], ["Stop agent", () => agent("stop")],
   ["Kill switch…", killDialog], ["Resume trading", resume], ["Run a backtest…", backtestDialog],
   ["Export as Obsidian vault", exportVault], ["Refresh", () => refresh(false)], ["Sign out", () => logout()],
 ];
