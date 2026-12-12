@@ -12,6 +12,11 @@ import secrets
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
+from dotenv import load_dotenv
+
+# Settings may come from a file (NEXUS_ENV_FILE, default ./.env) when the server runs as a
+# background service. Variables already set in the environment win.
+load_dotenv(os.getenv("NEXUS_ENV_FILE", ".env"), override=False)
 
 WEAK_SECRETS = {"", "changeme", "changeme-use-strong-secret-in-production", "secret"}
 

@@ -8,3 +8,5 @@ __pycache__/
 *.db-journal
 data/
 backtests/
+deploy/nexus.env
+deploy/data/

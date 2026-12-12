@@ -10,7 +10,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import agents, alerts, auth, billing, research, risk, signals, users
+from pathlib import Path
+
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api import agents, alerts, auth, billing, research, risk, signals, users, vault
 from app.config import get_settings
 from app.models.database import init_db
 from app.security import user_id_from_token
@@ -46,6 +51,24 @@ app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(alerts.router,  prefix="/api/alerts",  tags=["Alerts"])
 app.include_router(research.router, prefix="/api",        tags=["Backtest and journal"])
 app.include_router(risk.router,     prefix="/api",        tags=["Risk and audit"])
+app.include_router(vault.router,    prefix="/api",        tags=["Notes and vault"])
+
+UI_DIR = Path(__file__).parent / "ui"
+app.mount("/ui", StaticFiles(directory=UI_DIR, html=True), name="ui")
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/ui"):
+        # The dashboard loads only its own files and talks only to this server.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.websocket("/ws/{user_id}")
@@ -89,4 +112,4 @@ async def health():
 
 @app.get("/")
 async def root():
-    return {"message": "TradeAgent API is running."}
+    return RedirectResponse("/ui/")

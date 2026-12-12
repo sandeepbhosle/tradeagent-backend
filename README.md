@@ -3,6 +3,15 @@
 The plan for the full platform is in `docs/NEXUS-MASTER-PROMPT.md` and the current design in
 `docs/ARCHITECTURE.md`. This repository is its first stage: NSE cash equity through Zerodha.
 
+**Dashboard:** open the server's address (e.g. http://127.0.0.1:8000). It works like an
+Obsidian vault: every trade, signal, stock, day, strategy and backtest is a note, and every
+number links back to where it came from (trade → signal → stock / day → strategy → the
+backtests that validated it → audit log), with backlinks, a graph view, a command palette
+(Ctrl/Cmd+P), live approvals and the kill switch always in reach. *Export as Obsidian vault*
+downloads the same notes as markdown with `[[links]]` to open in the Obsidian app.
+
+**Install on the Mac Studio or the GPU machine:** see `docs/INSTALL.md`.
+
 A personal intraday assistant for one Zerodha account. During market hours it watches the
 stocks on your watchlist and, a few seconds after every 5-minute candle closes, checks a fixed
 rule (below). The backtest runs exactly the same rule on past candles, so you can see how it
