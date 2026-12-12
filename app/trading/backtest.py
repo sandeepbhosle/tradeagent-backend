@@ -62,7 +62,10 @@ def _parse(c: dict) -> dict:
             "low": float(c["low"]), "close": float(c["close"]), "volume": int(float(c["volume"]))}
 
 
-def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] = None) -> dict:
+def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] = None,
+        entry_days: Optional[set[str]] = None) -> dict:
+    """entry_days: only open trades on these days (ISO dates). The other days still warm up
+    the indicators. Used by the walk-forward test."""
     cfg = cfg or BacktestConfig()
     last_entry = parse_hhmm(cfg.last_entry_time, NO_ENTRY_AFTER)
     squareoff = parse_hhmm(cfg.squareoff_time, time(15, 10))
@@ -76,6 +79,7 @@ def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] 
     pending: dict[str, dict] = {}            # symbol -> signal waiting for the next open
     trades: list[dict] = []
     day_net: dict[str, float] = {}
+    deployed = {"now": 0.0, "max": 0.0}
 
     def close(pos: _Open, price: float, when: datetime, reason: str):
         fill = price * (1 - slip) if pos.side == "BUY" else price * (1 + slip)
@@ -89,6 +93,7 @@ def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] 
                        "exit_time": when.isoformat(), "exit": round(fill, 2), "exit_reason": reason,
                        "gross_pnl": round(gross, 2), "charges": cost, "net_pnl": round(gross - cost, 2),
                        "signal": pos.reason})
+        deployed["now"] -= pos.qty * pos.entry
         del open_pos[pos.symbol]
 
     for ts in timeline:
@@ -110,6 +115,8 @@ def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] 
                 qty = position_size(fill, sl, cfg.capital, cfg.risk_per_trade_pct, cfg.max_capital)
                 if qty > 0:
                     open_pos[sym] = _Open(sym, sig["action"], qty, fill, sl, target, ts, sig["reasoning"])
+                    deployed["now"] += qty * fill
+                    deployed["max"] = max(deployed["max"], deployed["now"])
 
             # 2. Exits during this candle.
             pos = open_pos.get(sym)
@@ -133,7 +140,7 @@ def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] 
             if sym in open_pos or -day_net.get(day, 0.0) >= cfg.max_daily_loss:
                 continue
             nxt = ts + CANDLE
-            if not entry_window(nxt, last_entry)[0]:
+            if not entry_window(nxt, last_entry)[0] or (entry_days is not None and day not in entry_days):
                 continue
             res = evaluate(cs[max(0, i + 1 - LOOKBACK): i + 1], cfg.params)
             if res["action"] in ("BUY", "SELL"):
@@ -143,6 +150,8 @@ def run(candles_by_symbol: dict[str, list[dict]], cfg: Optional[BacktestConfig] 
     return {"config": {**asdict(cfg), "params": cfg.params.to_dict()},
             "symbols": sorted(data), "first_day": timeline[0].date().isoformat() if timeline else None,
             "last_day": timeline[-1].date().isoformat() if timeline else None,
+            "trading_days": sorted({t.date().isoformat() for t in timeline}),
+            "max_deployed": round(deployed["max"], 2),
             "summary": summarise(trades, cfg.capital),
             "split": split_summary(trades, day_net, cfg),
             "by_symbol": {s: summarise([t for t in trades if t["symbol"] == s], cfg.capital) for s in sorted(data)},

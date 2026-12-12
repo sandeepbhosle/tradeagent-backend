@@ -47,8 +47,12 @@ async def register(req: RegisterRequest, session: AsyncSession = Depends(get_ses
 @router.post("/login")
 async def login(req: LoginRequest, session: AsyncSession = Depends(get_session)):
     user = (await session.execute(select(User).where(User.email == req.email.strip().lower()))).scalar_one_or_none()
+    from app.trading import audit
     if not user or not user.is_active or not verify_password(req.password, user.hashed_password):
+        if user:
+            await audit.append(user.id, "login_failed", {})
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    await audit.append(user.id, "login", {})
     return _reply(user)
 
 

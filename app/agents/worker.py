@@ -26,6 +26,8 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.trading import charges as charges_mod
 from app.trading import decision as decision_mod
 from app.trading import strategy as strategy_mod
+from app.trading.risk_engine import RiskEngine
+from app.trading.validation import params_hash
 from app.trading.broker import DONE, Broker, Instrument, LiveBroker, PaperBroker, opposite
 from app.trading.rules import (IST, NO_ENTRY_AFTER, Candle, RiskGuard, ema, market_open, now_ist, parse_hhmm,
                                position_size, rsi, to_ist, trade_pnl, vwap)
@@ -38,7 +40,12 @@ DEFAULTS = {
     "signal_source": "rules",           # rules (the backtested strategy) / ai
     "strategy": {},                     # StrategyParams overrides, e.g. {"reward_risk": 2.5}
     "trade_mode": "paper",              # paper / live
-    "approval_mode": "always",          # always / auto (auto is refused for live)
+    "approval_mode": "always",          # always (manual) / semi / auto: see needs_approval()
+    "semi_auto_max_order_value": 10000.0,   # semi: orders up to this value go without approval
+    "live_auto_confirmed": False,       # live + semi/auto also needs this AND a passing validation
+    "max_portfolio_drawdown_pct": 10.0, # halt new orders at this drawdown from the equity peak
+    "max_broker_errors": 3,             # halt new orders after this many broker errors in a row
+    "stale_feed_seconds": 60,           # no new entry in a symbol whose live price is older than this
     "claude_model": decision_mod.DEFAULT_MODEL,
     "claude_effort": decision_mod.DEFAULT_EFFORT,
     "capital": 25000.0,                 # the account size the risk % is taken from
@@ -66,10 +73,14 @@ def validate_config(config: dict) -> list[str]:
     problems = []
     if config.get("trade_mode") not in ("paper", "live"):
         problems.append("trade_mode must be paper or live")
-    if config.get("approval_mode") not in ("always", "auto"):
-        problems.append("approval_mode must be always or auto")
-    if config.get("trade_mode") == "live" and config.get("approval_mode") != "always":
-        problems.append("Live trading needs your approval on every trade (approval_mode=always)")
+    if config.get("approval_mode") not in ("always", "semi", "auto"):
+        problems.append("approval_mode must be always, semi or auto")
+    if config.get("trade_mode") == "live" and config.get("approval_mode") in ("semi", "auto") \
+            and not config.get("live_auto_confirmed"):
+        problems.append("Automatic live orders need live_auto_confirmed=true (and a passing validation)")
+    if config.get("trade_mode") == "live" and config.get("approval_mode") in ("semi", "auto") \
+            and config.get("signal_source") == "ai":
+        problems.append("Automatic live orders are only allowed for the validated rule, not AI signals")
     if not (config.get("kite_api_key") and config.get("kite_access_token")):
         problems.append("Add the Kite API key and today's access token: prices come from Kite, also for paper trading")
     if config.get("signal_source", "rules") not in ("rules", "ai"):
@@ -135,6 +146,13 @@ class AgentWorker:
             max_positions=int(self.config["max_positions"]),
             min_rr=float(self.config["min_rr"]),
         )
+        self.engine = RiskEngine(
+            capital=float(self.config["capital"]),
+            max_drawdown_pct=float(self.config["max_portfolio_drawdown_pct"]),
+            max_broker_errors=int(self.config["max_broker_errors"]),
+            stale_after_seconds=float(self.config["stale_feed_seconds"]),
+        )
+        self.executed_signals: set[str] = set()     # duplicate-order protection
         self.last_entry = parse_hhmm(self.config["last_entry_time"], NO_ENTRY_AFTER)
         self.instruments: dict[str, Instrument] = {}
         self.token_to_symbol: dict[int, str] = {}
@@ -181,6 +199,23 @@ class AgentWorker:
             raise ValueError("; ".join(problems))
         self.loop = asyncio.get_running_loop()
         self.risk.roll_day(self.clock())
+        mode = "live" if self.live else "paper"
+        if self.store:
+            state = await self._save("get_risk_state")
+            if state and state.get("halted"):
+                self.engine.halted, self.engine.reason = True, state.get("reason", "")
+            self.engine.load_equity(await self._save("closed_nets", mode) or [])
+
+            async def persist(halted: bool, reason: str):
+                await self._save("set_risk_state", halted, reason)
+            self.engine.persist = persist
+        if self.live and self.config["approval_mode"] in ("semi", "auto"):
+            h = params_hash(self.config["strategy"], self.config["watchlist"])
+            if not await self._save("validation_passed", h):
+                msg = ("Automatic live orders need a passing validation for exactly this strategy and watchlist "
+                       f"(id {h}). Run POST /api/backtest with walk_forward on, or use approval_mode=always.")
+                await self.emit("agent_error", {"problems": [msg]})
+                raise ValueError(msg)
         if self.broker is None:
             self.broker = self._make_broker()
         if self._decide is None and self.config["signal_source"] == "ai":
@@ -204,6 +239,9 @@ class AgentWorker:
             self.scheduler.add_job(self.reconcile, IntervalTrigger(seconds=20), id=f"reconcile_{self.user_id}", max_instances=1)
         self.scheduler.start()
         self.running = True
+        await self._audit("agent_started", {"mode": mode, "approval": self.config["approval_mode"],
+                                            "source": self.config["signal_source"], "watchlist": self.config["watchlist"],
+                                            "strategy": self.config["strategy"], "halted": self.engine.halted})
         await self.emit("agent_started", {
             "message": "Agent running", "interval_minutes": interval, "mode": self.config["trade_mode"],
             "approval": self.config["approval_mode"],
@@ -294,6 +332,7 @@ class AgentWorker:
         self.ticker.on_ticks = on_ticks
         self.ticker.on_error = on_error
         self.ticker.connect(threaded=True)
+        self.engine.feed_started_now()
 
     # -------------------------------------------------------------------- ticks
 
@@ -306,6 +345,7 @@ class AgentWorker:
                 continue
             self.candles.setdefault(sym, Candle(CANDLE_SECONDS)).tick(float(price), int(tick.get("volume_traded") or 0), ts)
             self.last_price[sym] = float(price)
+            self.engine.tick(sym)
             if any(p.symbol == sym and p.status == "open" for p in self.positions):
                 asyncio.ensure_future(self.check_exits(sym, float(price)))
         self._mark_to_market()
@@ -331,6 +371,9 @@ class AgentWorker:
     async def risk_gate(self) -> tuple[bool, str]:
         now = self.clock()
         self.risk.roll_day(now)
+        ok, why = self.engine.gate()
+        if not ok:
+            return False, why
         if self.live:
             try:
                 pnl = await self.broker.day_pnl()
@@ -345,10 +388,16 @@ class AgentWorker:
     async def analyse(self, symbol: str):
         if not market_open(self.clock()):
             return
+        if any(p.symbol == symbol and p.active for p in self.positions) or \
+                any(s["symbol"] == symbol for s, _ in self.pending.values()):
+            return   # one position (or waiting approval) per symbol
         ok, why = await self.risk_gate()
         if not ok:
             await self.step("warn", "RISK", f"{symbol}: {why}")
             return   # no AI call when no trade could be taken
+        if self.engine.stale(symbol):
+            await self.step("warn", "DATA", f"{symbol}: live price feed is stale; no new entry.")
+            return
 
         try:
             candles = self.closed_candles(await self.broker.history(self.instruments[symbol].token))
@@ -393,13 +442,24 @@ class AgentWorker:
             await self.step("warn", "FILTER", f"{symbol} {d['action']}: {note}")
             return
 
-        if self.config["approval_mode"] == "always" or self.live:
+        await self._audit("signal", {k: signal.get(k) for k in ("id", "symbol", "action", "entry", "sl", "target", "qty", "source", "reasoning")})
+        if self.needs_approval(signal):
             self.pending[signal["id"]] = (signal, _time.monotonic())
             await self._save("update_signal", signal["id"], status="pending")
             await self.emit("awaiting_approval", {**signal, "expires_in": int(self.config["approval_ttl_seconds"])})
             await self.step("exec", "APPROVE", f"{symbol} {d['action']} x{signal['qty']}: waiting for your approval.")
             return
         await self.open_position(signal)
+
+    def needs_approval(self, signal: dict) -> bool:
+        """always: every order. semi: orders above semi_auto_max_order_value. auto: none.
+        (Live semi/auto were already checked at start: confirmed and validated.)"""
+        mode = self.config["approval_mode"]
+        if mode == "always":
+            return True
+        if mode == "semi":
+            return signal["qty"] * signal["entry"] > float(self.config["semi_auto_max_order_value"])
+        return False
 
     def _screen(self, signal: dict) -> tuple[str, str]:
         if signal["confidence"] < int(self.config["min_confidence"]):
@@ -436,12 +496,14 @@ class AgentWorker:
                 note = f"Price moved {drift:.2f}% from the entry (₹{price:,.2f} vs ₹{signal['entry']:,.2f})"
                 await self._save("update_signal", signal_id, status="rejected", status_note=note)
                 return False, note
+        await self._audit("approved", {"signal_id": signal_id, "symbol": signal["symbol"]})
         await self.open_position(signal)
         return True, "Order placed" if self.live else "Paper trade opened"
 
     async def reject(self, signal_id: str) -> bool:
         if self.pending.pop(signal_id, None):
             await self._save("update_signal", signal_id, status="rejected", status_note="Rejected by you")
+            await self._audit("rejected", {"signal_id": signal_id})
             return True
         return False
 
@@ -449,12 +511,25 @@ class AgentWorker:
 
     async def open_position(self, signal: dict):
         side, sym, qty = signal["action"], signal["symbol"], int(signal["qty"])
+        if signal["id"] in self.executed_signals:
+            logger.warning(f"[{self.user_id}] signal {signal['id']} already executed; not placing it again")
+            return
+        ok, why = self.engine.gate()        # the kill switch may have been pressed while it waited
+        if not ok:
+            await self._save("update_signal", signal["id"], status="rejected", status_note=why)
+            return
+        self.executed_signals.add(signal["id"])
         try:
             order_id = await self.broker.place_entry(sym, side, qty, signal["entry"], self.tag)
         except Exception as e:
+            await self.engine.broker_error(f"entry order: {e}")
             await self._save("update_signal", signal["id"], status="rejected", status_note=f"Entry order failed: {e}")
             await self.step("warn", "ORDER", f"{sym}: entry order failed ({e})")
+            await self._audit("order_failed", {"signal_id": signal["id"], "symbol": sym, "error": str(e)})
             return
+        self.engine.broker_ok()
+        await self._audit("order_placed", {"signal_id": signal["id"], "symbol": sym, "side": side, "qty": qty,
+                                           "price": signal["entry"], "order_id": order_id, "kind": "entry"})
         mode = "live" if self.live else "paper"
         trade_id = await self._save("add_trade", {
             "signal_id": signal["id"], "mode": mode, "symbol": sym, "side": side, "qty": qty,
@@ -474,7 +549,14 @@ class AgentWorker:
         deadline = _time.monotonic() + int(self.config["entry_timeout_seconds"])
         poll = float(self.config["order_poll_seconds"])
         while True:
-            st = await self.broker.order(pos.entry_order_id)
+            try:
+                st = await self.broker.order(pos.entry_order_id)
+            except Exception as e:
+                await self.engine.broker_error(f"order status: {e}")
+                if _time.monotonic() >= deadline or not self.running:
+                    break
+                await asyncio.sleep(poll)
+                continue
             if st.status == "COMPLETE":
                 return await self.on_filled(pos, st.avg_price or pos.entry, st.filled_qty or pos.qty)
             if st.status in ("CANCELLED", "REJECTED"):
@@ -505,6 +587,8 @@ class AgentWorker:
             return
         pos.status = "open"
         await self._save("update_trade", pos.trade_id, status="open", entry_price=pos.entry, qty=pos.qty, sl_order_id=pos.sl_order_id)
+        await self._audit("filled", {"trade_id": pos.trade_id, "symbol": pos.symbol, "price": pos.entry, "qty": pos.qty,
+                                     "stop_order_id": pos.sl_order_id, "stop": pos.sl})
         await self.emit("trade_executed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "side": pos.side, "qty": pos.qty,
                                            "entry": pos.entry, "sl": pos.sl, "target": pos.target,
                                            "mode": "live" if self.live else "paper"})
@@ -575,6 +659,9 @@ class AgentWorker:
         self._mark_to_market()
         await self._save("update_trade", pos.trade_id, status="closed", exit_price=price, exit_reason=reason,
                          pnl=pnl, charges=cost)
+        await self._audit("closed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "exit": price, "reason": reason,
+                                     "pnl": pnl, "charges": cost})
+        await self.engine.trade_closed(pnl - cost)
         await self.emit("trade_closed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "exit": price, "reason": reason,
                                          "pnl": pnl, "charges": cost, "net_pnl": round(pnl - cost, 2)})
         await self.step("exec", "CLOSED", f"{pos.symbol} closed at ₹{price:,.2f} ({reason}): "
@@ -618,6 +705,45 @@ class AgentWorker:
                 await self.exit_position(pos, "squareoff")
         await self.step("exec", "SQUAREOFF", "Square-off done.")
 
+    async def _audit(self, kind: str, payload: dict):
+        await self._save("audit", kind, payload)
+
+    async def kill(self, reason: str = "Kill switch", flatten: bool = False):
+        """Stops new orders now (and after restarts), drops waiting approvals, cancels unfilled
+        entries; with flatten=True also closes this agent's open positions."""
+        await self.engine.halt(reason)
+        await self._audit("kill_switch", {"reason": reason, "flatten": flatten})
+        for sid in list(self.pending):
+            self.pending.pop(sid, None)
+            await self._save("update_signal", sid, status="expired", status_note="Kill switch")
+        for pos in list(self.positions):
+            if pos.status == "entry_placed":
+                for t in pos.tasks:
+                    t.cancel()
+                try:
+                    await self.broker.cancel(pos.entry_order_id)
+                except Exception as e:
+                    logger.warning(f"[{self.user_id}] cancel on kill failed: {e}")
+                try:
+                    st = await self.broker.order(pos.entry_order_id)
+                except Exception:
+                    st = None
+                if st and st.filled_qty:
+                    pos.entry, pos.qty, pos.status = st.avg_price or pos.entry, st.filled_qty, "open"
+                    if not pos.sl_order_id:
+                        await self.on_filled(pos, pos.entry, pos.qty)   # never leave a fill without a stop
+                else:
+                    await self.cancelled(pos, "Kill switch: unfilled entry cancelled")
+            if flatten and pos.status == "open":
+                await self.exit_position(pos, "kill_switch")
+        await self.emit("risk_halted", self.engine.status())
+        await self.step("warn", "KILL", f"Trading halted: {reason}")
+
+    async def resume(self):
+        await self.engine.resume()
+        await self._audit("resumed", {})
+        await self.emit("risk_resumed", self.engine.status())
+
     def closed_candles(self, candles: list[dict]) -> list[dict]:
         """Drops the candle that is still forming: the backtest only ever sees closed candles."""
         now = self.clock()
@@ -652,4 +778,6 @@ class AgentWorker:
                                for p in self.positions if p.active],
             "pnl_today": round(self.risk.realised_pnl + self.risk.unrealised_pnl, 2),
             "trades_today": sum(1 for p in self.positions if p.status in ("open", "closed")),
+            "approval_mode": self.config["approval_mode"],
+            "risk": self.engine.status(),
         }

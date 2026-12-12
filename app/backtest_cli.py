@@ -19,7 +19,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from app.trading import backtest, history
+from app.trading import backtest, history, validation
 from app.trading.strategy import StrategyParams
 
 
@@ -35,6 +35,7 @@ def parse_args(argv=None):
                           ("max-daily-loss", 2500.0), ("slippage-pct", 0.02)]:
         p.add_argument(f"--{name}", type=float, default=default)
     p.add_argument("--max-positions", type=int, default=2)
+    p.add_argument("--no-walk-forward", action="store_true", help="Skip the slower walk-forward test")
     for f, v in StrategyParams().to_dict().items():
         p.add_argument(f"--{f.replace('_', '-')}", type=type(v), default=v)
     return p.parse_args(argv)
@@ -57,6 +58,26 @@ def print_summary(result: dict) -> None:
     print("  Charges are an estimate; past results do not predict future results.\n")
 
 
+def print_validation(result: dict) -> None:
+    m = result["metrics"]
+    print(f"  Sharpe {m['sharpe']}  Sortino {m['sortino']}  CAGR {m['cagr_pct']}%  turnover {m['turnover_x_capital']}x capital  "
+          f"cost per trade Rs {m['cost_per_trade']}  return on deployed {m['return_on_deployed_pct']}%")
+    mc = result["monte_carlo"]
+    if mc.get("runs"):
+        print(f"  Monte Carlo: chance of a net loss {mc['loss_probability_pct']}%, "
+              f"5th-95th percentile net Rs {mc['net_p5']:,.0f} to Rs {mc['net_p95']:,.0f}")
+    wf = result.get("walk_forward")
+    if wf:
+        o = wf["out_of_sample"]
+        print(f"  Walk-forward ({len(wf['folds'])} windows, {wf['parameter_sets_tried']} parameter sets): "
+              f"out-of-sample {o['trades']} trades, net Rs {o['net_pnl']:,.2f}, profit factor {o['profit_factor']}")
+    v = result["validation"]
+    print(f"\n  VALIDATION: {'PASSED' if v['passed'] else 'FAILED'}  (id {result['params_hash']})")
+    for c in v["checks"]:
+        print(f"    [{'x' if c['passed'] else ' '}] {c['check']}: {c['value']} (needs {c['required']})")
+    print(f"  {v['note']}\n")
+
+
 def main(argv=None) -> int:
     a = parse_args(argv)
     symbols = [s.strip().upper() for s in a.symbols.split(",") if s.strip()]
@@ -76,8 +97,9 @@ def main(argv=None) -> int:
     cfg = backtest.BacktestConfig(capital=a.capital, risk_per_trade_pct=a.risk_per_trade_pct, max_capital=a.max_capital,
                                   max_daily_loss=a.max_daily_loss, max_positions=a.max_positions,
                                   slippage_pct=a.slippage_pct, params=params)
-    result = backtest.run(candles, cfg)
+    result = validation.full_report(candles, cfg, walk=not a.no_walk_forward)
     print_summary(result)
+    print_validation(result)
 
     a.out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

@@ -37,7 +37,12 @@ class KeyConfig(BaseModel):
     twilio_token: str = ""
 
     trade_mode: Literal["paper", "live"] = "paper"
-    approval_mode: Literal["always", "auto"] = "always"
+    approval_mode: Literal["always", "semi", "auto"] = "always"
+    semi_auto_max_order_value: float = Field(10000, ge=0)
+    live_auto_confirmed: bool = False
+    max_portfolio_drawdown_pct: float = Field(10.0, gt=0, le=50)
+    max_broker_errors: int = Field(3, ge=1, le=20)
+    stale_feed_seconds: int = Field(60, ge=10, le=600)
     claude_model: str = decision.DEFAULT_MODEL
     claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = decision.DEFAULT_EFFORT
     signal_source: Literal["rules", "ai"] = "rules"
@@ -85,6 +90,10 @@ async def save_keys(user_id: str, config: KeyConfig, user: User = Depends(curren
     row.updated_at = utcnow()
     session.add(row)
     await session.commit()
+    from app.trading import audit
+    await audit.append(user.id, "settings_saved", {
+        "keys_updated": [f for f in list(SECRET_COLUMNS) + list(ALERT_SECRETS) if getattr(config, f).strip()],
+        "settings": settings})
     return {"status": "keys_saved", "user_id": user.id}
 
 

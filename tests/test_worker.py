@@ -189,8 +189,8 @@ async def test_approval_refused_when_price_moved():
     assert not ok and "moved" in msg and w.broker.calls == []
 
 
-async def test_live_needs_approval():
-    assert any("approval" in p for p in validate_config({"trade_mode": "live", "approval_mode": "auto", "anthropic_key": "k",
+async def test_automatic_live_orders_need_confirmation():
+    assert any("live_auto_confirmed" in p for p in validate_config({"trade_mode": "live", "approval_mode": "auto", "anthropic_key": "k",
                                                           "kite_api_key": "a", "kite_access_token": "b", "watchlist": ["X"],
                                                           "capital": 1, "max_capital": 1, "max_daily_loss": 1,
                                                           "risk_per_trade_pct": 1, "max_positions": 1,

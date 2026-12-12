@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Backtest, User, get_session
 from app.security import current_user, same_user
-from app.trading import backtest, history, journal
+from app.trading import backtest, history, journal, validation
+from app.trading import audit as audit_mod
 
 logger = logging.getLogger("tradeagent.research")
 router = APIRouter()
@@ -29,6 +30,22 @@ class BacktestRequest(BaseModel):
     end: date
     strategy: dict = Field(default_factory=dict)                               # empty: the saved strategy settings
     slippage_pct: float = Field(0.02, ge=0, le=1)
+    walk_forward: bool = True
+    train_days: int = Field(60, ge=10, le=150)
+    test_days: int = Field(20, ge=5, le=60)
+    thresholds: dict = Field(default_factory=dict)                             # override the validation thresholds
+
+
+_pool = None
+
+
+def _process_pool():
+    """Backtests are CPU work: run them in another process so live trading never waits."""
+    global _pool
+    if _pool is None:
+        from concurrent.futures import ProcessPoolExecutor
+        _pool = ProcessPoolExecutor(max_workers=1)
+    return _pool
 
 
 @router.post("/backtest/{user_id}")
@@ -61,13 +78,26 @@ async def run_backtest(user_id: str, req: BacktestRequest, user: User = Depends(
         logger.warning(f"candle download failed: {type(e).__name__}")
         raise HTTPException(502, f"Could not download candles from Kite ({type(e).__name__}). Is today's access token saved?")
 
+    import asyncio
     bt_cfg = backtest.BacktestConfig.from_settings({**cfg, "slippage_pct": req.slippage_pct}, req.strategy or cfg.get("strategy"))
-    result = backtest.run(candles, bt_cfg)
+    result = await asyncio.get_running_loop().run_in_executor(
+        _process_pool(), validation.full_report, candles, bt_cfg, validation.Thresholds.from_dict(req.thresholds),
+        req.walk_forward, req.train_days, req.test_days)
     result["trades"] = result["trades"][-1000:]
-    row = Backtest(user_id=user.id, request_json=req.model_dump_json(), result_json=json.dumps(result))
+    passed = bool(result["validation"]["passed"])
+    row = Backtest(user_id=user.id, request_json=req.model_dump_json(), result_json=json.dumps(result),
+                   params_hash=result["params_hash"], passed=passed)
     session.add(row)
     await session.commit()
-    return {"id": row.id, **{k: result[k] for k in ("symbols", "first_day", "last_day", "summary", "split", "by_symbol", "config")}}
+    await audit_mod.append(user.id, "backtest", {"id": row.id, "symbols": result["symbols"], "params_hash": result["params_hash"],
+                                                 "passed": passed, "net_pnl": result["summary"]["net_pnl"],
+                                                 "from": result["first_day"], "to": result["last_day"]})
+    keys = ("symbols", "first_day", "last_day", "summary", "metrics", "split", "by_symbol", "config", "validation",
+            "monte_carlo", "params_hash")
+    out = {"id": row.id, **{k: result[k] for k in keys}}
+    if result.get("walk_forward"):
+        out["walk_forward"] = {k: v for k, v in result["walk_forward"].items() if k != "out_of_sample_daily"}
+    return out
 
 
 @router.get("/backtest/{user_id}")
@@ -79,7 +109,8 @@ async def list_backtests(user_id: str, user: User = Depends(current_user), sessi
     for r in rows:
         res = json.loads(r.result_json)
         out.append({"id": r.id, "created_at": r.created_at.isoformat(), "symbols": res["symbols"],
-                    "first_day": res["first_day"], "last_day": res["last_day"], "summary": res["summary"]})
+                    "first_day": res["first_day"], "last_day": res["last_day"], "summary": res["summary"],
+                    "passed": bool(r.passed), "params_hash": r.params_hash})
     return {"backtests": out}
 
 

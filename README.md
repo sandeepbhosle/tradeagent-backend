@@ -1,12 +1,16 @@
-# TradeAgent backend
+# TradeAgent backend (NEXUS AI, v1)
+
+The plan for the full platform is in `docs/NEXUS-MASTER-PROMPT.md` and the current design in
+`docs/ARCHITECTURE.md`. This repository is its first stage: NSE cash equity through Zerodha.
 
 A personal intraday assistant for one Zerodha account. During market hours it watches the
 stocks on your watchlist and, a few seconds after every 5-minute candle closes, checks a fixed
 rule (below). The backtest runs exactly the same rule on past candles, so you can see how it
 would have done before trusting it. Each signal is checked against your limits, sized by rule,
 and waits for your approval. Paper trading is the default. Live trading always needs your
-approval on every trade. Asking Claude instead of the rule is still possible
-(`signal_source: "ai"`), but it cannot be backtested.
+approval on every trade unless the strategy has passed validation and you switch on an
+automatic mode for it. Asking Claude instead of the rule is still possible
+(`signal_source: "ai"`), but it cannot be backtested and never trades automatically in live mode.
 
 This is not investment advice and nothing here has been shown to make money. Paper-trade it
 for weeks before you consider live mode.
@@ -25,6 +29,39 @@ for weeks before you consider live mode.
 | Minimum confidence from the AI | 70 | `min_confidence` |
 | An approval expires, or is refused if the price moved | 180 s / 0.3% | `approval_ttl_seconds`, `max_price_drift_pct` |
 | Indices (NIFTY 50 ...) can be watched but never traded | | |
+
+## Operating modes (`approval_mode`)
+
+| Mode | Paper | Live |
+|---|---|---|
+| `always` (default) | every order waits for your approval | every order waits for your approval |
+| `semi` | orders up to `semi_auto_max_order_value` go by themselves | same, only with `live_auto_confirmed: true` and a passing validation |
+| `auto` | every order goes by itself | only with `live_auto_confirmed: true` and a passing validation |
+
+"Passing validation" means a saved backtest whose verdict is PASSED for exactly the current
+strategy settings and watchlist (any change needs a new validation). The agent refuses to start
+otherwise.
+
+## Kill switch and automatic halts
+
+- `POST /api/risk/kill/{user_id}` `{"reason": "...", "flatten": false}` (or the WebSocket
+  action `kill`): stops new orders at once, drops waiting approvals, cancels unfilled entries;
+  with `flatten: true` it also closes the agent's open positions. It stays on across restarts.
+- `POST /api/risk/resume/{user_id}` clears it; `GET /api/risk/{user_id}` shows the state.
+- New orders also stop by themselves after `max_broker_errors` (3) broker errors in a row, or a
+  drawdown of `max_portfolio_drawdown_pct` (10% of capital) from the peak of your saved results.
+- No new entry in a stock whose live price is older than `stale_feed_seconds` (60).
+- One position (or waiting approval) per stock; a signal is never sent to the broker twice.
+- Exits, stop-losses and the square-off keep working while new orders are halted.
+
+## Audit log
+
+Every login, settings change (which fields, never the key values), signal, approval, order,
+fill, close, backtest, kill and resume is written to an append-only log where each entry carries
+the hash of the one before. `GET /api/audit/{user_id}?verify=true` lists it and checks the chain;
+an edited or deleted row shows where the chain breaks.
+
+## Order flow
 
 Live order flow: LIMIT entry -> wait for the fill (cancelled after 180 s) -> only then the
 SL-M stop-loss -> exit at the target -> square-off. If the stop-loss order fails, the
@@ -69,14 +106,32 @@ Or `POST /api/backtest/{user_id}` with `{"start": "2026-06-01", "end": "2026-11-
 watchlist, keys and limits; at most 5 stocks and 200 days). Results are saved:
 `GET /api/backtest/{user_id}` lists them, `GET /api/backtest/{user_id}/{id}` has every trade.
 
-The report shows trades, win rate, net P&L after charges, average win and loss, profit factor,
-maximum drawdown, exits by reason, results per stock, and the same numbers for the first 70%
-and the last 30% of the period.
+The report shows trades, win rate, net P&L after charges, average win and loss, expectancy,
+profit factor, maximum drawdown, Sharpe, Sortino, CAGR, turnover, cost per trade, return on
+deployed capital, exits by reason, results per stock, and the first 70% vs the last 30%.
 
-**How to read it (my suggestion, not a guarantee):** look for at least 100 trades, a profit
-factor above about 1.2 after charges, and both the first and the last part of the period
-profitable. A result that only works in one part, or only after tuning the numbers on the same
-period, is most likely luck. Past results do not predict future results.
+It also runs:
+- a **walk-forward test**: on rolling windows it picks the best of a few parameter sets on 60
+  days and trades it on the next 20 days it has never seen; only those unseen days count;
+- a **Monte Carlo test**: 1,000 reshuffles of the trades, giving the chance of a net loss and
+  the range of results and drawdowns.
+
+**Validation verdict** (all must hold; change them with `thresholds` in the request):
+
+| Check | Default |
+|---|---|
+| Trades | at least 100 |
+| Profit factor after costs | at least 1.2 |
+| Profitable only before costs | fails |
+| Maximum drawdown | at most 15% of capital |
+| Sharpe after costs | at least 1.0 |
+| Profitable in both the earlier and the later part | yes |
+| Walk-forward out-of-sample net profit | above 0 |
+| Monte Carlo chance of a net loss | at most 20% |
+
+A pass means the rule cleared these checks on past data; it does not mean it will make money.
+Past results do not predict future results. Use `--no-walk-forward` on the command line for a
+quick look; a result without walk-forward cannot pass.
 
 ## Paper-trading journal
 

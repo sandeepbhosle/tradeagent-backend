@@ -61,3 +61,31 @@ class AgentManager:
 
     def count(self) -> int:
         return len(self._workers)
+
+    async def kill(self, user_id: str, reason: str, flatten: bool = False) -> dict:
+        worker = self._workers.get(user_id)
+        if worker:
+            await worker.kill(reason, flatten)
+            return {**worker.engine.status(), "agent_running": True}
+        store = Store(user_id)
+        await store.set_risk_state(True, reason)
+        await store.audit("kill_switch", {"reason": reason, "flatten": flatten, "agent_running": False})
+        return {"halted": True, "reason": reason, "agent_running": False,
+                "note": "The agent was not running; it will not place orders until you resume."}
+
+    async def resume(self, user_id: str) -> dict:
+        worker = self._workers.get(user_id)
+        if worker:
+            await worker.resume()
+            return {**worker.engine.status(), "agent_running": True}
+        store = Store(user_id)
+        await store.set_risk_state(False, "")
+        await store.audit("resumed", {"agent_running": False})
+        return {"halted": False, "reason": "", "agent_running": False}
+
+    async def risk_status(self, user_id: str) -> dict:
+        worker = self._workers.get(user_id)
+        if worker:
+            return {**worker.engine.status(), "agent_running": True}
+        state = await Store(user_id).get_risk_state() or {"halted": False, "reason": ""}
+        return {**state, "agent_running": False}

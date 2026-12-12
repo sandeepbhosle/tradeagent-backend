@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import agents, alerts, auth, billing, research, signals, users
+from app.api import agents, alerts, auth, billing, research, risk, signals, users
 from app.config import get_settings
 from app.models.database import init_db
 from app.security import user_id_from_token
@@ -45,6 +45,7 @@ app.include_router(billing.router, prefix="/api/billing", tags=["Billing"])
 app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(alerts.router,  prefix="/api/alerts",  tags=["Alerts"])
 app.include_router(research.router, prefix="/api",        tags=["Backtest and journal"])
+app.include_router(risk.router,     prefix="/api",        tags=["Risk and audit"])
 
 
 @app.websocket("/ws/{user_id}")
@@ -73,6 +74,10 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str):
                 await ws_hub.send(user_id, {"event": "approval_result", "data": {"ok": ok, "message": message}})
             elif action == "reject_signal" and msg.get("signal_id"):
                 await agent_manager.reject(user_id, msg["signal_id"])
+            elif action == "kill":
+                state = await agent_manager.kill(user_id, str(msg.get("reason") or "Kill switch pressed")[:300],
+                                                 bool(msg.get("flatten")))
+                await ws_hub.send(user_id, {"event": "risk_halted", "data": state})
     except WebSocketDisconnect:
         ws_hub.disconnect(user_id)
 

@@ -98,7 +98,30 @@ class Backtest(Base):
     user_id     = Column(String, nullable=False, index=True)
     request_json = Column(Text)
     result_json  = Column(Text)
+    params_hash = Column(String, index=True)     # strategy parameters + symbols that were tested
+    passed      = Column(Boolean, default=False) # the validation gate
     created_at  = Column(DateTime, default=utcnow)
+
+
+class RiskState(Base):
+    """Kill switch / halt, persisted so a restart does not quietly resume trading."""
+    __tablename__ = "risk_state"
+    user_id     = Column(String, primary_key=True)
+    halted      = Column(Boolean, default=False)
+    reason      = Column(Text)
+    updated_at  = Column(DateTime, default=utcnow)
+
+
+class AuditEvent(Base):
+    """Append-only, hash-chained (see app/trading/audit.py). Never updated or deleted by the app."""
+    __tablename__ = "audit_events"
+    seq          = Column(Integer, primary_key=True, autoincrement=True)
+    user_id      = Column(String, nullable=False, index=True)
+    kind         = Column(String, nullable=False)
+    payload_json = Column(Text, nullable=False)
+    prev_hash    = Column(String, nullable=False)
+    hash         = Column(String, nullable=False)
+    created_at   = Column(DateTime, nullable=False)
 
 
 def _ensure_engine():

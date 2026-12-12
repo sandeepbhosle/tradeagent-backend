@@ -2,7 +2,10 @@
 
 import logging
 
-from app.models.database import Signal, Trade, session_factory, utcnow
+from sqlalchemy import select
+
+from app.models.database import Backtest, RiskState, Signal, Trade, session_factory, utcnow
+from app.trading import audit as audit_mod
 
 logger = logging.getLogger("tradeagent.store")
 
@@ -48,3 +51,31 @@ class Store:
                 if changes.get("status") == "closed" and not row.closed_at:
                     row.closed_at = utcnow()
                 await s.commit()
+
+    async def audit(self, kind: str, payload: dict) -> None:
+        await audit_mod.append(self.user_id, kind, payload)
+
+    async def get_risk_state(self) -> dict | None:
+        async with session_factory()() as s:
+            row = await s.get(RiskState, self.user_id)
+            return {"halted": bool(row.halted), "reason": row.reason or ""} if row else None
+
+    async def set_risk_state(self, halted: bool, reason: str) -> None:
+        async with session_factory()() as s:
+            row = await s.get(RiskState, self.user_id) or RiskState(user_id=self.user_id)
+            row.halted, row.reason, row.updated_at = halted, reason, utcnow()
+            s.add(row)
+            await s.commit()
+
+    async def closed_nets(self, mode: str) -> list[float]:
+        """Net P&L of every closed trade in this mode, oldest first (for the drawdown limit)."""
+        async with session_factory()() as s:
+            rows = (await s.execute(select(Trade).where(Trade.user_id == self.user_id, Trade.status == "closed",
+                                                        Trade.mode == mode).order_by(Trade.closed_at))).scalars().all()
+        return [float(r.pnl or 0) - float(r.charges or 0) for r in rows]
+
+    async def validation_passed(self, params_hash: str) -> bool:
+        async with session_factory()() as s:
+            row = (await s.execute(select(Backtest).where(Backtest.user_id == self.user_id, Backtest.params_hash == params_hash)
+                                   .order_by(Backtest.created_at.desc()).limit(1))).scalar_one_or_none()
+        return bool(row and row.passed)
