@@ -1,675 +1,613 @@
 """
-AgentWorker — the heart of TradeAgent.
+AgentWorker: one per signed-in user.
 
-One instance runs per active user. It:
-1. Opens a Kite Connect WebSocket for live tick data
-2. Maintains a rolling OHLCV candle buffer per subscribed symbol
-3. Every N minutes (per user's schedule), calls Claude with price + news context
-4. Parses the structured JSON signal from Claude's response
-5. Enforces risk rules, then places order via Kite REST API (or paper-trades)
-6. Streams every step to the user's WebSocket via the hub
+Every few minutes during market hours it builds 5-minute candles for each stock on
+the watchlist, asks Claude for a BUY / SELL / HOLD view, checks the answer against
+the rules (India market hours, daily loss limit, open positions, stop/target on the
+right side, risk/reward), sizes the trade by rule, and then either waits for the
+user's approval (the default, and always for live trading) or paper-trades it.
+
+Order flow (live): LIMIT entry -> wait for the fill -> only then place the SL-M stop
+-> exit at the target or the stop -> square-off before the close. A stop that cannot
+be placed closes the position at once.
 """
 
 import asyncio
-import json
 import logging
-import time
-from datetime import datetime, timedelta
-from collections import deque
-from typing import Optional
+import time as _time
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Awaitable, Callable, Optional
 
-import anthropic
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from kiteconnect import KiteTicker, KiteConnect
+from apscheduler.triggers.interval import IntervalTrigger
+
+from app.trading import decision as decision_mod
+from app.trading.broker import DONE, Broker, Instrument, LiveBroker, PaperBroker, opposite
+from app.trading.rules import (IST, NO_ENTRY_AFTER, Candle, RiskGuard, ema, market_open, now_ist, parse_hhmm,
+                               position_size, rsi, to_ist, trade_pnl, vwap)
 
 logger = logging.getLogger("tradeagent.worker")
 
+CANDLE_SECONDS = 300   # 5-minute candles, the same as the broker's history
 
-# ---------------------------------------------------------------------------
-# Data structures
-# ---------------------------------------------------------------------------
+DEFAULTS = {
+    "trade_mode": "paper",              # paper / live
+    "approval_mode": "always",          # always / auto (auto is refused for live)
+    "claude_model": decision_mod.DEFAULT_MODEL,
+    "claude_effort": decision_mod.DEFAULT_EFFORT,
+    "capital": 25000.0,                 # the account size the risk % is taken from
+    "risk_per_trade_pct": 1.0,          # loss at the stop-loss, as % of capital
+    "max_capital": 25000.0,             # most money in one position
+    "max_daily_loss": 2500.0,
+    "max_positions": 2,
+    "min_confidence": 70,
+    "min_rr": 1.5,
+    "analysis_interval_minutes": 5,
+    "squareoff_time": "15:10",
+    "last_entry_time": "15:00",
+    "approval_ttl_seconds": 180,        # a signal not approved in time expires
+    "max_price_drift_pct": 0.3,         # refuse an approval if the price has moved this far from entry
+    "entry_timeout_seconds": 180,       # cancel an unfilled entry after this
+    "order_poll_seconds": 3,
+    "watchlist": [],
+}
 
-class Candle:
-    """Aggregates ticks into OHLCV candles for a given interval."""
-
-    def __init__(self, interval_seconds: int = 300):
-        self.interval = interval_seconds
-        self.open = self.high = self.low = self.close = self.volume = 0.0
-        self.start_time: Optional[float] = None
-        self._closed_candles: deque = deque(maxlen=200)
-
-    def tick(self, price: float, volume: int = 0):
-        now = time.time()
-        if self.start_time is None:
-            self.start_time = now
-            self.open = self.high = self.low = self.close = price
-            self.volume = volume
-            return
-
-        elapsed = now - self.start_time
-        if elapsed >= self.interval:
-            # Close current candle
-            self._closed_candles.append({
-                "time": datetime.fromtimestamp(self.start_time).isoformat(),
-                "open": round(self.open, 2),
-                "high": round(self.high, 2),
-                "low":  round(self.low, 2),
-                "close": round(self.close, 2),
-                "volume": int(self.volume),
-            })
-            # Start new candle
-            self.start_time = now
-            self.open = self.high = self.low = price
-            self.volume = volume
-        else:
-            self.high = max(self.high, price)
-            self.low  = min(self.low,  price)
-            self.close = price
-            self.volume += volume
-
-    def last_n(self, n: int = 50) -> list:
-        return list(self._closed_candles)[-n:]
+INDEX_NAMES = {"NIFTY 50", "NIFTY BANK", "NIFTY FIN SERVICE", "NIFTY MIDCAP SELECT", "INDIA VIX", "SENSEX"}
 
 
-class RiskGuard:
-    """Per-user intraday risk enforcement."""
-
-    def __init__(self, max_capital: float, max_daily_loss: float,
-                 max_positions: int, min_rr: float = 1.5):
-        self.max_capital = max_capital
-        self.max_daily_loss = max_daily_loss
-        self.max_positions = max_positions
-        self.min_rr = min_rr
-        self.daily_loss = 0.0
-        self.open_positions = 0
-
-    def can_trade(self) -> tuple[bool, str]:
-        now = datetime.now()
-        # Block first 15 minutes after open
-        if now.hour == 9 and now.minute < 30:
-            return False, "No trades in first 15 min after open (9:15–9:30)"
-        # Block last 15 minutes before close
-        if now.hour == 15 and now.minute >= 10:
-            return False, "Too close to market close — auto square-off window"
-        if self.daily_loss >= self.max_daily_loss:
-            return False, f"Daily loss limit reached: ₹{self.daily_loss:.0f}"
-        if self.open_positions >= self.max_positions:
-            return False, f"Max open positions reached: {self.open_positions}"
-        return True, "ok"
-
-    def validate_signal(self, signal: dict) -> tuple[bool, str]:
-        entry = float(signal.get("entry", 0))
-        target = float(signal.get("target", 0))
-        sl = float(signal.get("sl", 0))
-        if entry <= 0 or target <= 0 or sl <= 0:
-            return False, "Invalid price levels in signal"
-        # Avoid divide-by-zero
-        risk = abs(entry - sl)
-        reward = abs(target - entry)
-        if risk == 0:
-            return False, "Stop-loss equals entry — invalid"
-        rr = reward / risk
-        if rr < self.min_rr:
-            return False, f"Risk/reward {rr:.2f} below minimum {self.min_rr}"
-        qty = int(signal.get("qty", 0))
-        if qty <= 0:
-            return False, "Invalid quantity"
-        capital_needed = entry * qty
-        if capital_needed > self.max_capital:
-            return False, f"Capital needed ₹{capital_needed:.0f} exceeds limit ₹{self.max_capital:.0f}"
-        return True, "ok"
-
-    def record_pnl(self, pnl: float):
-        if pnl < 0:
-            self.daily_loss += abs(pnl)
-
-    def reset_daily(self):
-        self.daily_loss = 0.0
-        self.open_positions = 0
+def validate_config(config: dict) -> list[str]:
+    """Problems that stop the agent from starting."""
+    problems = []
+    if config.get("trade_mode") not in ("paper", "live"):
+        problems.append("trade_mode must be paper or live")
+    if config.get("approval_mode") not in ("always", "auto"):
+        problems.append("approval_mode must be always or auto")
+    if config.get("trade_mode") == "live" and config.get("approval_mode") != "always":
+        problems.append("Live trading needs your approval on every trade (approval_mode=always)")
+    if not (config.get("kite_api_key") and config.get("kite_access_token")):
+        problems.append("Add the Kite API key and today's access token: prices come from Kite, also for paper trading")
+    if not config.get("anthropic_key"):
+        problems.append("Add an Anthropic API key")
+    if not config.get("watchlist"):
+        problems.append("Add at least one NSE stock to the watchlist (for example RELIANCE)")
+    for k in ("capital", "max_capital", "max_daily_loss", "risk_per_trade_pct"):
+        if float(config.get(k) or 0) <= 0:
+            problems.append(f"{k} must be above 0")
+    if float(config.get("risk_per_trade_pct") or 0) > 5:
+        problems.append("risk_per_trade_pct above 5% is refused")
+    if int(config.get("max_positions") or 0) < 1:
+        problems.append("max_positions must be at least 1")
+    if int(config.get("analysis_interval_minutes") or 0) not in (1, 2, 3, 5, 10, 15, 30):
+        problems.append("analysis_interval_minutes must be 1, 2, 3, 5, 10, 15 or 30")
+    return problems
 
 
-# ---------------------------------------------------------------------------
-# Technical indicator helpers (no external TA library needed)
-# ---------------------------------------------------------------------------
+@dataclass
+class Position:
+    trade_id: str
+    signal_id: str
+    symbol: str
+    side: str
+    qty: int
+    entry: float
+    sl: float
+    target: float
+    entry_order_id: str
+    sl_order_id: Optional[str] = None
+    status: str = "entry_placed"        # entry_placed / open / closed / cancelled
+    closing: bool = False
+    tasks: list = field(default_factory=list)
 
-def ema(prices: list[float], period: int) -> float:
-    if len(prices) < period:
-        return prices[-1] if prices else 0.0
-    k = 2 / (period + 1)
-    val = prices[0]
-    for p in prices[1:]:
-        val = p * k + val * (1 - k)
-    return round(val, 2)
+    @property
+    def active(self) -> bool:
+        return self.status in ("entry_placed", "open")
 
-
-def rsi(prices: list[float], period: int = 14) -> float:
-    if len(prices) < period + 1:
-        return 50.0
-    gains, losses = [], []
-    for i in range(1, len(prices)):
-        d = prices[i] - prices[i - 1]
-        gains.append(max(d, 0))
-        losses.append(max(-d, 0))
-    avg_g = sum(gains[-period:]) / period
-    avg_l = sum(losses[-period:]) / period
-    if avg_l == 0:
-        return 100.0
-    rs = avg_g / avg_l
-    return round(100 - (100 / (1 + rs)), 1)
-
-
-def vwap(candles: list[dict]) -> float:
-    total_tv, total_v = 0.0, 0
-    for c in candles:
-        tp = (c["high"] + c["low"] + c["close"]) / 3
-        total_tv += tp * c["volume"]
-        total_v += c["volume"]
-    return round(total_tv / total_v, 2) if total_v else 0.0
-
-
-# ---------------------------------------------------------------------------
-# Claude reasoning call
-# ---------------------------------------------------------------------------
-
-async def call_claude(
-    anthropic_key: str,
-    model: str,
-    system_prompt: str,
-    symbol: str,
-    candles: list,
-    indicators: dict,
-    news_context: str,
-    capital: float,
-) -> dict:
-    """
-    Send structured market data to Claude. Returns parsed signal dict.
-    """
-    client = anthropic.AsyncAnthropic(api_key=anthropic_key)
-
-    user_content = f"""Symbol: {symbol}
-Current time (IST): {datetime.now().strftime('%H:%M:%S')}
-Last price: {candles[-1]['close'] if candles else 'N/A'}
-
-Technical indicators:
-  EMA 9:   {indicators.get('ema9', 'N/A')}
-  EMA 21:  {indicators.get('ema21', 'N/A')}
-  VWAP:    {indicators.get('vwap', 'N/A')}
-  RSI(14): {indicators.get('rsi', 'N/A')}
-
-Last 10 candles (OHLCV, 5-min):
-{json.dumps(candles[-10:], indent=2)}
-
-Market context / news:
-{news_context}
-
-Available capital: ₹{capital:,.0f}
-
-Provide your analysis and decision. End with valid JSON:
-{{"action":"BUY|SELL|HOLD","entry":0.0,"target":0.0,"sl":0.0,"qty":1,"confidence":0,"reasoning":"brief summary"}}"""
-
-    message = await client.messages.create(
-        model=model,
-        max_tokens=800,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_content}],
-    )
-
-    raw = message.content[0].text
-    # Extract JSON block from Claude's response
-    import re
-    json_match = re.search(r'\{[^{}]*"action"[^{}]*\}', raw, re.DOTALL)
-    if json_match:
-        try:
-            signal = json.loads(json_match.group())
-            signal["raw_reasoning"] = raw
-            return signal
-        except json.JSONDecodeError:
-            pass
-
-    # Fallback: best-effort parse
-    action = re.search(r'\b(BUY|SELL|HOLD)\b', raw)
-    return {
-        "action": action.group(1) if action else "HOLD",
-        "entry": candles[-1]["close"] if candles else 0,
-        "target": 0, "sl": 0, "qty": 0, "confidence": 40,
-        "reasoning": raw[:300],
-        "raw_reasoning": raw,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Main AgentWorker class
-# ---------------------------------------------------------------------------
 
 class AgentWorker:
-    """
-    Runs one per active user. Manages their Kite WebSocket connection,
-    candle aggregation, scheduled Claude calls, and order placement.
-    """
-
-    def __init__(self, user_id: str, config: dict, ws_hub=None):
+    def __init__(self, user_id: str, config: dict, ws_hub=None, *,
+                 broker: Optional[Broker] = None,
+                 decide: Optional[Callable[[str], Awaitable[dict]]] = None,
+                 news: Optional[Callable[[str], Awaitable[str]]] = None,
+                 store=None,
+                 clock: Callable[[], datetime] = now_ist,
+                 ticker_factory=None):
         self.user_id = user_id
-        self.config = config          # decrypted user config from DB
+        self.config = {**DEFAULTS, **{k: v for k, v in config.items() if v is not None}}
         self.ws_hub = ws_hub
-        self.scheduler = AsyncIOScheduler()
-        self.candles: dict[str, Candle] = {}  # symbol → Candle
+        self.broker = broker
+        self._decide = decide
+        self._news = news
+        self.store = store
+        self.clock = clock
+        self.ticker_factory = ticker_factory
+        self.tag = f"ta{user_id.replace('-', '')[:10]}"     # Kite allows up to 20 characters
+        self.risk = RiskGuard(
+            max_capital=float(self.config["max_capital"]),
+            max_daily_loss=float(self.config["max_daily_loss"]),
+            max_positions=int(self.config["max_positions"]),
+            min_rr=float(self.config["min_rr"]),
+        )
+        self.last_entry = parse_hhmm(self.config["last_entry_time"], NO_ENTRY_AFTER)
+        self.instruments: dict[str, Instrument] = {}
+        self.token_to_symbol: dict[int, str] = {}
+        self.candles: dict[str, Candle] = {}
+        self.last_price: dict[str, float] = {}
+        self.positions: list[Position] = []
+        self.pending: dict[str, tuple[dict, float]] = {}     # signal_id -> (signal, created monotonic)
         self.last_signal: Optional[dict] = None
         self.running = False
-        self.ticker: Optional[KiteTicker] = None
-        self.kite: Optional[KiteConnect] = None
-        self.risk = RiskGuard(
-            max_capital=config.get("max_capital", 25000),
-            max_daily_loss=config.get("max_daily_loss", 5000),
-            max_positions=config.get("max_positions", 3),
-        )
+        self.scheduler: Optional[AsyncIOScheduler] = None
+        self.ticker = None
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self._analysis_lock = asyncio.Lock()
 
-    # --- Streaming helpers ---
+    # ------------------------------------------------------------------ helpers
+
+    @property
+    def live(self) -> bool:
+        return self.config["trade_mode"] == "live"
 
     async def emit(self, event: str, data: dict):
-        """Push update to user's WebSocket."""
         if self.ws_hub:
             await self.ws_hub.send(self.user_id, {"event": event, "data": data})
 
-    async def emit_step(self, step_type: str, label: str, text: str):
-        await self.emit("reasoning_step", {
-            "type": step_type, "label": label, "text": text,
-            "ts": datetime.now().isoformat(),
-        })
+    async def step(self, kind: str, label: str, text: str):
+        await self.emit("reasoning_step", {"type": kind, "label": label, "text": text, "ts": self.clock().isoformat()})
 
-    # --- Kite WebSocket setup ---
-
-    def _init_kite(self):
-        api_key   = self.config["kite_api_key"]
-        token     = self.config["kite_access_token"]
-        self.kite = KiteConnect(api_key=api_key)
-        self.kite.set_access_token(token)
-        self.ticker = KiteTicker(api_key, token)
-
-        symbols = self.config.get("watchlist", ["NSE:NIFTY 50"])
-        # Resolve instrument tokens
+    async def _save(self, method: str, *args, **kwargs):
+        """Saving history must never stop trading: log and carry on."""
+        if not self.store:
+            return None
         try:
-            instruments = self.kite.instruments("NSE")
-            token_map = {
-                f"NSE:{i['tradingsymbol']}": i["instrument_token"]
-                for i in instruments
-            }
-            instrument_tokens = [
-                token_map[s] for s in symbols if s in token_map
-            ]
+            return await getattr(self.store, method)(*args, **kwargs)
         except Exception as e:
-            logger.warning(f"[{self.user_id}] Could not fetch instruments: {e}")
-            instrument_tokens = []
+            logger.error(f"[{self.user_id}] could not save ({method}): {e}")
+            return None
 
-        def on_ticks(ws, ticks):
-            for tick in ticks:
-                sym = tick.get("tradingsymbol", str(tick["instrument_token"]))
-                price = tick.get("last_price", 0)
-                vol   = tick.get("volume_traded", 0)
-                if sym not in self.candles:
-                    interval = self.config.get("candle_interval_seconds", 300)
-                    self.candles[sym] = Candle(interval)
-                self.candles[sym].tick(price, vol)
-                # Fire-and-forget emit to WS
-                asyncio.run_coroutine_threadsafe(
-                    self.emit("tick", {"symbol": sym, "price": price, "volume": vol}),
-                    asyncio.get_event_loop(),
-                )
-
-        def on_connect(ws, response):
-            logger.info(f"[{self.user_id}] Kite ticker connected")
-            ws.subscribe(instrument_tokens)
-            ws.set_mode(ws.MODE_FULL, instrument_tokens)
-
-        def on_error(ws, code, reason):
-            logger.error(f"[{self.user_id}] Kite ticker error {code}: {reason}")
-
-        def on_close(ws, code, reason):
-            logger.info(f"[{self.user_id}] Kite ticker closed: {reason}")
-
-        self.ticker.on_ticks     = on_ticks
-        self.ticker.on_connect   = on_connect
-        self.ticker.on_error     = on_error
-        self.ticker.on_close     = on_close
-
-    # --- Scheduled analysis ---
-
-    async def run_analysis(self, symbol: str = None):
-        """
-        Main analysis cycle — called by APScheduler every N minutes.
-        Builds context, calls Claude, validates signal, places order.
-        """
-        if not self.running:
-            return
-
-        symbol = symbol or self.config.get("primary_symbol", "NIFTY 50")
-        logger.info(f"[{self.user_id}] Starting analysis for {symbol}")
-
-        await self.emit_step("think", "INIT", f"Starting analysis for {symbol}")
-
-        # 1. Check risk gate
-        can_trade, reason = self.risk.can_trade()
-        if not can_trade:
-            await self.emit_step("warn", "RISK", f"Trade blocked: {reason}")
-            return
-
-        # 2. Build candle data
-        candle_obj = self.candles.get(symbol)
-        if candle_obj:
-            candle_data = candle_obj.last_n(50)
-        else:
-            # No live data yet — use Kite historical API as fallback
-            candle_data = await self._fetch_historical(symbol)
-
-        if not candle_data:
-            await self.emit_step("warn", "DATA", "No candle data available. Skipping.")
-            return
-
-        # 3. Compute indicators
-        closes = [c["close"] for c in candle_data]
-        indicators = {
-            "ema9":  ema(closes, 9),
-            "ema21": ema(closes, 21),
-            "vwap":  vwap(candle_data),
-            "rsi":   rsi(closes),
-        }
-        await self.emit_step("data", "INDICATORS",
-            f"EMA9={indicators['ema9']} EMA21={indicators['ema21']} "
-            f"VWAP={indicators['vwap']} RSI={indicators['rsi']}")
-
-        # 4. Fetch news context (optional — NewsAPI)
-        news_text = await self._fetch_news(symbol)
-        await self.emit_step("data", "NEWS", news_text[:200] + "...")
-
-        # 5. Call Claude
-        await self.emit_step("think", "CLAUDE",
-            f"Sending to {self.config.get('claude_model', 'claude-sonnet-4-20250514')}...")
-
-        try:
-            signal = await call_claude(
-                anthropic_key=self.config["anthropic_key"],
-                model=self.config.get("claude_model", "claude-sonnet-4-20250514"),
-                system_prompt=self.config.get("system_prompt", DEFAULT_SYSTEM_PROMPT),
-                symbol=symbol,
-                candles=candle_data,
-                indicators=indicators,
-                news_context=news_text,
-                capital=self.config.get("max_capital", 25000),
-            )
-        except Exception as e:
-            await self.emit_step("warn", "ERROR", f"Claude API error: {e}")
-            logger.error(f"[{self.user_id}] Claude call failed: {e}")
-            return
-
-        signal["symbol"] = symbol
-        self.last_signal = signal
-
-        await self.emit_step("decide", "SIGNAL",
-            f"{signal['action']} @ ₹{signal['entry']} | "
-            f"T: ₹{signal['target']} | SL: ₹{signal['sl']} | "
-            f"Confidence: {signal['confidence']}%")
-
-        await self.emit("signal", signal)
-
-        # 6. Check confidence threshold
-        min_conf = self.config.get("min_confidence", 75)
-        if signal["confidence"] < min_conf:
-            await self.emit_step("warn", "FILTER",
-                f"Confidence {signal['confidence']}% < threshold {min_conf}%. Skipped.")
-            return
-
-        # 7. Validate risk/reward
-        valid, reason = self.risk.validate_signal(signal)
-        if not valid:
-            await self.emit_step("warn", "RISK", f"Signal rejected: {reason}")
-            return
-
-        # 8. Place order (or paper trade)
-        await self._execute_signal(signal)
-
-    async def _execute_signal(self, signal: dict):
-        mode = self.config.get("trade_mode", "paper")
-        action = signal["action"]
-
-        if action == "HOLD":
-            await self.emit_step("exec", "HOLD", "No trade — holding current position.")
-            return
-
-        approval_mode = self.config.get("approval_mode", "always")
-
-        if approval_mode == "always":
-            # Push to frontend for human approval — don't place yet
-            await self.emit("awaiting_approval", signal)
-            await self.emit_step("exec", "PENDING",
-                "Signal queued — awaiting your approval in dashboard.")
-            return
-
-        if mode == "paper":
-            await self._paper_trade(signal)
-        else:
-            await self._live_trade(signal)
-
-    async def _paper_trade(self, signal: dict):
-        logger.info(f"[{self.user_id}] PAPER TRADE: {signal['action']} "
-                    f"{signal['symbol']} x{signal['qty']} @ {signal['entry']}")
-        self.risk.open_positions += 1
-        await self.emit_step("exec", "PAPER",
-            f"[PAPER] {signal['action']} {signal['symbol']} "
-            f"× {signal['qty']} @ ₹{signal['entry']}")
-        await self.emit("trade_executed", {
-            **signal, "mode": "paper",
-            "timestamp": datetime.now().isoformat(),
-        })
-
-    async def _live_trade(self, signal: dict):
-        """Place real order via Kite REST API."""
-        if not self.kite:
-            await self.emit_step("warn", "ERROR", "Kite not initialized.")
-            return
-        try:
-            tx_type = (
-                self.kite.TRANSACTION_TYPE_BUY
-                if signal["action"] == "BUY"
-                else self.kite.TRANSACTION_TYPE_SELL
-            )
-            order_id = self.kite.place_order(
-                variety=self.kite.VARIETY_REGULAR,
-                exchange=self.kite.EXCHANGE_NSE,
-                tradingsymbol=signal["symbol"],
-                transaction_type=tx_type,
-                quantity=int(signal["qty"]),
-                product=self.kite.PRODUCT_MIS,       # Intraday
-                order_type=self.kite.ORDER_TYPE_LIMIT,
-                price=signal["entry"],
-                trigger_price=None,
-                tag=f"tradeagent_{self.user_id[:8]}",
-            )
-            logger.info(f"[{self.user_id}] LIVE ORDER placed: {order_id}")
-            self.risk.open_positions += 1
-            await self.emit_step("exec", "LIVE",
-                f"Order placed: {order_id} — "
-                f"{signal['action']} {signal['symbol']} x{signal['qty']} @ ₹{signal['entry']}")
-            await self.emit("trade_executed", {
-                **signal, "order_id": order_id, "mode": "live",
-                "timestamp": datetime.now().isoformat(),
-            })
-            # Set SL-M order
-            await self._place_stoploss(signal, tx_type)
-        except Exception as e:
-            logger.error(f"[{self.user_id}] Order placement failed: {e}")
-            await self.emit_step("warn", "ERROR", f"Order failed: {e}")
-
-    async def _place_stoploss(self, signal: dict, original_tx_type):
-        """Place opposite SL-Market order for risk management."""
-        try:
-            sl_tx = (
-                self.kite.TRANSACTION_TYPE_SELL
-                if original_tx_type == self.kite.TRANSACTION_TYPE_BUY
-                else self.kite.TRANSACTION_TYPE_BUY
-            )
-            self.kite.place_order(
-                variety=self.kite.VARIETY_REGULAR,
-                exchange=self.kite.EXCHANGE_NSE,
-                tradingsymbol=signal["symbol"],
-                transaction_type=sl_tx,
-                quantity=int(signal["qty"]),
-                product=self.kite.PRODUCT_MIS,
-                order_type=self.kite.ORDER_TYPE_SLM,
-                trigger_price=signal["sl"],
-            )
-        except Exception as e:
-            logger.warning(f"[{self.user_id}] SL order failed: {e}")
-
-    async def _fetch_historical(self, symbol: str) -> list:
-        """Fallback: fetch OHLCV from Kite historical API."""
-        if not self.kite:
-            return []
-        try:
-            instruments = self.kite.instruments("NSE")
-            token_map = {i["tradingsymbol"]: i["instrument_token"] for i in instruments}
-            if symbol not in token_map:
-                return []
-            to_date   = datetime.now()
-            from_date = to_date - timedelta(hours=4)
-            candle_data = self.kite.historical_data(
-                instrument_token=token_map[symbol],
-                from_date=from_date,
-                to_date=to_date,
-                interval="5minute",
-            )
-            return [{
-                "time":   str(c["date"]),
-                "open":   c["open"],
-                "high":   c["high"],
-                "low":    c["low"],
-                "close":  c["close"],
-                "volume": c["volume"],
-            } for c in candle_data[-50:]]
-        except Exception as e:
-            logger.warning(f"[{self.user_id}] Historical fetch failed: {e}")
-            return []
-
-    async def _fetch_news(self, symbol: str) -> str:
-        """Fetch relevant headlines via NewsAPI (optional)."""
-        news_key = self.config.get("news_api_key")
-        if not news_key:
-            return "No news API configured."
-        try:
-            import httpx
-            query = f"{symbol} NSE stock India"
-            url = (f"https://newsapi.org/v2/everything?q={query}"
-                   f"&language=en&sortBy=publishedAt&pageSize=5&apiKey={news_key}")
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(url)
-                articles = resp.json().get("articles", [])
-            lines = [f"- {a['title']} ({a['source']['name']})" for a in articles[:5]]
-            return "\n".join(lines) if lines else "No recent news found."
-        except Exception as e:
-            return f"News fetch failed: {e}"
-
-    async def _auto_squareoff(self):
-        """Called at user's configured square-off time (default 15:10 IST)."""
-        logger.info(f"[{self.user_id}] Auto square-off triggered")
-        await self.emit_step("exec", "SQUAREOFF", "Auto square-off — closing all intraday positions")
-        if self.config.get("trade_mode") == "live" and self.kite:
-            try:
-                positions = self.kite.positions()
-                for pos in positions.get("day", []):
-                    if pos["quantity"] != 0:
-                        tx = (self.kite.TRANSACTION_TYPE_SELL
-                              if pos["quantity"] > 0
-                              else self.kite.TRANSACTION_TYPE_BUY)
-                        self.kite.place_order(
-                            variety=self.kite.VARIETY_REGULAR,
-                            exchange=pos["exchange"],
-                            tradingsymbol=pos["tradingsymbol"],
-                            transaction_type=tx,
-                            quantity=abs(pos["quantity"]),
-                            product=self.kite.PRODUCT_MIS,
-                            order_type=self.kite.ORDER_TYPE_MARKET,
-                        )
-            except Exception as e:
-                logger.error(f"[{self.user_id}] Square-off failed: {e}")
-        self.risk.reset_daily()
-
-    # --- Lifecycle ---
+    # ---------------------------------------------------------------- lifecycle
 
     async def start(self):
-        self.running = True
-        logger.info(f"[{self.user_id}] Agent worker starting")
+        problems = validate_config(self.config)
+        if problems:
+            await self.emit("agent_error", {"problems": problems})
+            raise ValueError("; ".join(problems))
+        self.loop = asyncio.get_running_loop()
+        self.risk.roll_day(self.clock())
+        if self.broker is None:
+            self.broker = self._make_broker()
+        if self._decide is None:
+            self._decide = self._make_decider()
 
-        # Start Kite WebSocket in background thread
-        if self.config.get("kite_api_key") and self.config.get("kite_access_token"):
-            self._init_kite()
-            self.ticker.connect(threaded=True)
+        await self._load_instruments()
+        self._start_ticker()
 
-        # Schedule analysis every N minutes during market hours
-        interval = self.config.get("analysis_interval_minutes", 5)
-        self.scheduler.add_job(
-            self.run_analysis,
-            trigger=CronTrigger(
-                hour="9-15", minute=f"*/{interval}",
-                timezone="Asia/Kolkata",
-            ),
-            id=f"analysis_{self.user_id}",
-        )
-
-        # Schedule auto square-off
-        squareoff_time = self.config.get("squareoff_time", "15:10")
-        sq_h, sq_m = squareoff_time.split(":")
-        self.scheduler.add_job(
-            self._auto_squareoff,
-            trigger=CronTrigger(
-                hour=sq_h, minute=sq_m,
-                timezone="Asia/Kolkata",
-            ),
-            id=f"squareoff_{self.user_id}",
-        )
-
+        self.scheduler = AsyncIOScheduler(timezone=IST)
+        interval = int(self.config["analysis_interval_minutes"])
+        self.scheduler.add_job(self.run_analysis, CronTrigger(day_of_week="mon-fri", hour="9-15", minute=f"*/{interval}", timezone=IST),
+                               id=f"analysis_{self.user_id}", max_instances=1, coalesce=True)
+        sq = parse_hhmm(self.config["squareoff_time"], parse_hhmm("15:10", NO_ENTRY_AFTER))
+        self.scheduler.add_job(self.squareoff, CronTrigger(day_of_week="mon-fri", hour=sq.hour, minute=sq.minute, timezone=IST),
+                               id=f"squareoff_{self.user_id}")
+        if self.live:
+            self.scheduler.add_job(self.reconcile, IntervalTrigger(seconds=20), id=f"reconcile_{self.user_id}", max_instances=1)
         self.scheduler.start()
+        self.running = True
         await self.emit("agent_started", {
-            "message": "Agent worker running",
-            "interval_minutes": interval,
-            "mode": self.config.get("trade_mode", "paper"),
+            "message": "Agent running", "interval_minutes": interval, "mode": self.config["trade_mode"],
+            "approval": self.config["approval_mode"],
+            "watching": [s for s, i in self.instruments.items() if i.tradable],
+            "not_tradable": [s for s in self.config["watchlist"] if s not in self.tradable_symbols()],
         })
 
     async def stop(self):
         self.running = False
-        self.scheduler.shutdown(wait=False)
+        if self.scheduler:
+            self.scheduler.shutdown(wait=False)
         if self.ticker:
-            self.ticker.close()
-        logger.info(f"[{self.user_id}] Agent worker stopped")
-        await self.emit("agent_stopped", {"message": "Agent stopped"})
+            try:
+                self.ticker.close()
+            except Exception:
+                pass
+        for p in self.positions:
+            for t in p.tasks:
+                t.cancel()
+        await self.emit("agent_stopped", {
+            "message": "Agent stopped",
+            "open_positions": [p.symbol for p in self.positions if p.active],
+        })
 
-    def approve_signal(self):
-        """Called from API when user clicks 'Approve' in dashboard."""
-        if self.last_signal:
-            asyncio.create_task(self._execute_signal_approved(self.last_signal))
+    def _make_broker(self) -> Broker:
+        kite_live = None
+        if self.config.get("kite_api_key") and self.config.get("kite_access_token"):
+            from kiteconnect import KiteConnect
+            kite = KiteConnect(api_key=self.config["kite_api_key"])
+            kite.set_access_token(self.config["kite_access_token"])
+            kite_live = LiveBroker(kite)
+        if self.live:
+            return kite_live
+        return PaperBroker(kite_live)
 
-    async def _execute_signal_approved(self, signal: dict):
-        if self.config.get("trade_mode") == "paper":
-            await self._paper_trade(signal)
+    def _make_decider(self):
+        import anthropic
+        client = anthropic.AsyncAnthropic(api_key=self.config["anthropic_key"])
+        system_prompt = self.config.get("system_prompt") or decision_mod.DEFAULT_SYSTEM_PROMPT
+
+        async def decide(prompt: str) -> dict:
+            return await decision_mod.decide(client, model=self.config["claude_model"], effort=self.config["claude_effort"],
+                                             system_prompt=system_prompt, prompt=prompt)
+        return decide
+
+    async def _load_instruments(self):
+        symbols = [s.upper().strip() for s in self.config["watchlist"]]
+        try:
+            self.instruments = await self.broker.instruments(symbols)
+        except Exception as e:
+            logger.warning(f"[{self.user_id}] instrument lookup failed: {e}")
+            self.instruments = {}
+        for s in symbols:
+            if s in INDEX_NAMES and s in self.instruments:
+                self.instruments[s].tradable = False
+        self.token_to_symbol = {i.token: s for s, i in self.instruments.items()}
+        for s in symbols:
+            if s not in self.instruments:
+                await self.step("warn", "WATCHLIST", f"{s} was not found on NSE and is skipped.")
+            elif not self.instruments[s].tradable:
+                await self.step("warn", "WATCHLIST", f"{s} is an index: it can be watched but not traded.")
+
+    def tradable_symbols(self) -> list[str]:
+        return [s for s, i in self.instruments.items() if i.tradable]
+
+    def _start_ticker(self):
+        if not (self.config.get("kite_api_key") and self.config.get("kite_access_token")) or not self.token_to_symbol:
+            return
+        factory = self.ticker_factory
+        if factory is None:
+            from kiteconnect import KiteTicker
+            factory = KiteTicker
+        self.ticker = factory(self.config["kite_api_key"], self.config["kite_access_token"])
+        tokens = list(self.token_to_symbol)
+
+        def on_connect(ws, response):
+            ws.subscribe(tokens)
+            ws.set_mode(ws.MODE_QUOTE, tokens)
+
+        def on_ticks(ws, ticks):
+            # Called on the ticker's own thread: hand the ticks to the event loop.
+            self.loop.call_soon_threadsafe(self.handle_ticks, ticks)
+
+        def on_error(ws, code, reason):
+            logger.error(f"[{self.user_id}] ticker error {code}: {reason}")
+
+        self.ticker.on_connect = on_connect
+        self.ticker.on_ticks = on_ticks
+        self.ticker.on_error = on_error
+        self.ticker.connect(threaded=True)
+
+    # -------------------------------------------------------------------- ticks
+
+    def handle_ticks(self, ticks: list, ts: Optional[float] = None):
+        ts = _time.time() if ts is None else ts
+        for tick in ticks:
+            sym = self.token_to_symbol.get(tick.get("instrument_token"))
+            price = tick.get("last_price")
+            if not sym or not price:
+                continue
+            self.candles.setdefault(sym, Candle(CANDLE_SECONDS)).tick(float(price), int(tick.get("volume_traded") or 0), ts)
+            self.last_price[sym] = float(price)
+            if any(p.symbol == sym and p.status == "open" for p in self.positions):
+                asyncio.ensure_future(self.check_exits(sym, float(price)))
+        self._mark_to_market()
+
+    def _mark_to_market(self):
+        self.risk.unrealised_pnl = sum(
+            trade_pnl(p.side, p.qty, p.entry, self.last_price.get(p.symbol, p.entry))
+            for p in self.positions if p.status == "open")
+
+    # ----------------------------------------------------------------- analysis
+
+    async def run_analysis(self):
+        if not self.running or self._analysis_lock.locked():
+            return
+        async with self._analysis_lock:
+            for sym in self.tradable_symbols():
+                try:
+                    await self.analyse(sym)
+                except Exception as e:
+                    logger.exception(f"[{self.user_id}] analysis of {sym} failed")
+                    await self.step("warn", "ERROR", f"{sym}: analysis failed ({type(e).__name__}).")
+
+    async def risk_gate(self) -> tuple[bool, str]:
+        now = self.clock()
+        self.risk.roll_day(now)
+        if self.live:
+            try:
+                pnl = await self.broker.day_pnl()
+            except Exception as e:
+                return False, f"Could not read today's P&L from the broker ({type(e).__name__}); no new trades"
+            if pnl is not None:
+                # The broker's figure includes open positions and anything traded by hand.
+                self.risk.realised_pnl, self.risk.unrealised_pnl = pnl, 0.0
+        self.risk.open_positions = sum(1 for p in self.positions if p.active) + len(self.pending)
+        return self.risk.can_open(now, self.last_entry)
+
+    async def analyse(self, symbol: str):
+        if not market_open(self.clock()):
+            return
+        ok, why = await self.risk_gate()
+        if not ok:
+            await self.step("warn", "RISK", f"{symbol}: {why}")
+            return   # no AI call when no trade could be taken
+
+        candles = self.candles[symbol].last_n(50) if symbol in self.candles else []
+        if len(candles) < 12:
+            try:
+                candles = await self.broker.history(self.instruments[symbol].token)
+            except Exception as e:
+                logger.warning(f"[{self.user_id}] history for {symbol} failed: {e}")
+        if len(candles) < 12:
+            await self.step("warn", "DATA", f"{symbol}: not enough candles yet.")
+            return
+
+        closes = [c["close"] for c in candles]
+        indicators = {"ema9": ema(closes, 9), "ema21": ema(closes, 21), "vwap": vwap(candles), "rsi": rsi(closes)}
+        news = await self._news(symbol) if self._news else "No news feed configured."
+        prompt = decision_mod.build_prompt(symbol, to_ist(self.clock()).strftime("%H:%M"), candles, indicators, news)
+        await self.step("think", "AI", f"{symbol}: asking for a view")
+        d = await self._decide(prompt)
+
+        signal = {**d, "symbol": symbol, "qty": 0, "created_at": self.clock().isoformat()}
+        self.last_signal = signal
+        if d["action"] == "HOLD":
+            signal["status"] = "hold"
+            signal["id"] = await self._save("add_signal", signal)
+            await self.emit("signal", signal)
+            await self.step("decide", "HOLD", f"{symbol}: {d['reasoning']}")
+            return
+
+        signal["qty"] = position_size(d["entry"], d["sl"], float(self.config["capital"]),
+                                      float(self.config["risk_per_trade_pct"]), float(self.config["max_capital"]))
+        status, note = self._screen(signal)
+        signal["status"], signal["status_note"] = status, note
+        signal["id"] = await self._save("add_signal", signal) or f"local-{len(self.pending)}-{_time.time_ns()}"
+        await self.emit("signal", signal)
+        if status != "ok":
+            await self.step("warn", "FILTER", f"{symbol} {d['action']}: {note}")
+            return
+
+        if self.config["approval_mode"] == "always" or self.live:
+            self.pending[signal["id"]] = (signal, _time.monotonic())
+            await self._save("update_signal", signal["id"], status="pending")
+            await self.emit("awaiting_approval", {**signal, "expires_in": int(self.config["approval_ttl_seconds"])})
+            await self.step("exec", "APPROVE", f"{symbol} {d['action']} x{signal['qty']}: waiting for your approval.")
+            return
+        await self.open_position(signal)
+
+    def _screen(self, signal: dict) -> tuple[str, str]:
+        if signal["confidence"] < int(self.config["min_confidence"]):
+            return "skipped", f"Confidence {signal['confidence']}% below {self.config['min_confidence']}%"
+        ok, why = self.risk.check_levels(signal["action"], signal["entry"], signal["target"], signal["sl"])
+        if not ok:
+            return "rejected", why
+        if signal["qty"] < 1:
+            return "rejected", "Stop-loss too far for the risk per trade (size works out to 0 shares)"
+        return "ok", ""
+
+    # ---------------------------------------------------------------- approvals
+
+    async def approve(self, signal_id: Optional[str] = None) -> tuple[bool, str]:
+        if not signal_id:
+            if not self.pending:
+                return False, "Nothing is waiting for approval"
+            signal_id = max(self.pending, key=lambda k: self.pending[k][1])   # the newest
+        item = self.pending.pop(signal_id, None)
+        if not item:
+            return False, "That signal is no longer waiting (expired, rejected or already done)"
+        signal, created = item
+        if _time.monotonic() - created > int(self.config["approval_ttl_seconds"]):
+            await self._save("update_signal", signal_id, status="expired")
+            return False, "This signal expired; wait for the next one"
+        ok, why = await self.risk_gate()
+        if not ok:
+            await self._save("update_signal", signal_id, status="rejected", status_note=why)
+            return False, why
+        price = self.last_price.get(signal["symbol"])
+        if price:
+            drift = abs(price - signal["entry"]) / signal["entry"] * 100
+            if drift > float(self.config["max_price_drift_pct"]):
+                note = f"Price moved {drift:.2f}% from the entry (₹{price:,.2f} vs ₹{signal['entry']:,.2f})"
+                await self._save("update_signal", signal_id, status="rejected", status_note=note)
+                return False, note
+        await self.open_position(signal)
+        return True, "Order placed" if self.live else "Paper trade opened"
+
+    async def reject(self, signal_id: str) -> bool:
+        if self.pending.pop(signal_id, None):
+            await self._save("update_signal", signal_id, status="rejected", status_note="Rejected by you")
+            return True
+        return False
+
+    # ------------------------------------------------------------------- orders
+
+    async def open_position(self, signal: dict):
+        side, sym, qty = signal["action"], signal["symbol"], int(signal["qty"])
+        try:
+            order_id = await self.broker.place_entry(sym, side, qty, signal["entry"], self.tag)
+        except Exception as e:
+            await self._save("update_signal", signal["id"], status="rejected", status_note=f"Entry order failed: {e}")
+            await self.step("warn", "ORDER", f"{sym}: entry order failed ({e})")
+            return
+        mode = "live" if self.live else "paper"
+        trade_id = await self._save("add_trade", {
+            "signal_id": signal["id"], "mode": mode, "symbol": sym, "side": side, "qty": qty,
+            "entry_price": signal["entry"], "sl": signal["sl"], "target": signal["target"],
+            "entry_order_id": order_id, "status": "entry_placed"}) or f"local-{order_id}"
+        pos = Position(trade_id, signal["id"], sym, side, qty, signal["entry"], signal["sl"], signal["target"], order_id)
+        self.positions.append(pos)
+        await self._save("update_signal", signal["id"], status="executed", executed=True)
+        await self.step("exec", mode.upper(), f"{side} {sym} x{qty} @ ₹{signal['entry']:,.2f}: entry order {order_id}")
+        if self.live:
+            pos.tasks.append(asyncio.ensure_future(self.watch_entry(pos)))
         else:
-            await self._live_trade(signal)
+            await self.on_filled(pos, signal["entry"], qty)
 
+    async def watch_entry(self, pos: Position):
+        """Live: wait for the entry to fill, then (and only then) place the stop."""
+        deadline = _time.monotonic() + int(self.config["entry_timeout_seconds"])
+        poll = float(self.config["order_poll_seconds"])
+        while True:
+            st = await self.broker.order(pos.entry_order_id)
+            if st.status == "COMPLETE":
+                return await self.on_filled(pos, st.avg_price or pos.entry, st.filled_qty or pos.qty)
+            if st.status in ("CANCELLED", "REJECTED"):
+                if st.filled_qty:
+                    return await self.on_filled(pos, st.avg_price or pos.entry, st.filled_qty)
+                return await self.cancelled(pos, f"Entry {st.status.lower()}: {st.note}".strip(": "))
+            if _time.monotonic() >= deadline or not self.running:
+                break
+            await asyncio.sleep(poll)
+        try:
+            await self.broker.cancel(pos.entry_order_id)
+        except Exception as e:
+            logger.warning(f"[{self.user_id}] cancel of unfilled entry failed: {e}")
+        st = await self.broker.order(pos.entry_order_id)
+        if st.filled_qty:
+            return await self.on_filled(pos, st.avg_price or pos.entry, st.filled_qty)
+        return await self.cancelled(pos, "Entry not filled in time; cancelled")
 
-# ---------------------------------------------------------------------------
-# Default Claude system prompt
-# ---------------------------------------------------------------------------
+    async def on_filled(self, pos: Position, price: float, qty: int):
+        pos.entry, pos.qty = float(price), int(qty)
+        try:
+            pos.sl_order_id = await self.broker.place_stop(pos.symbol, opposite(pos.side), pos.qty, pos.sl, self.tag)
+        except Exception as e:
+            # Never sit in a position without a stop: get out at once.
+            await self.step("warn", "STOP", f"{pos.symbol}: stop-loss order failed ({e}); closing the position now.")
+            pos.status = "open"
+            await self.exit_position(pos, "stop_failed")
+            return
+        pos.status = "open"
+        await self._save("update_trade", pos.trade_id, status="open", entry_price=pos.entry, qty=pos.qty, sl_order_id=pos.sl_order_id)
+        await self.emit("trade_executed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "side": pos.side, "qty": pos.qty,
+                                           "entry": pos.entry, "sl": pos.sl, "target": pos.target,
+                                           "mode": "live" if self.live else "paper"})
 
-DEFAULT_SYSTEM_PROMPT = """You are an expert intraday trading agent for Indian equity markets (NSE/BSE).
+    async def cancelled(self, pos: Position, note: str):
+        pos.status = "cancelled"
+        await self._save("update_trade", pos.trade_id, status="cancelled", exit_reason=note)
+        await self.step("warn", "ORDER", f"{pos.symbol}: {note}")
 
-Your role: Analyse the given OHLCV data, technical indicators, and market news. 
-Make a clear BUY / SELL / HOLD decision with specific parameters.
+    async def check_exits(self, symbol: str, price: float):
+        for pos in [p for p in self.positions if p.symbol == symbol and p.status == "open" and not p.closing]:
+            long = pos.side == "BUY"
+            hit_target = price >= pos.target if long else price <= pos.target
+            hit_stop = price <= pos.sl if long else price >= pos.sl
+            if self.live:
+                # The broker's SL-M order handles the stop (reconcile() sees it); we exit at the target.
+                if hit_target:
+                    await self.exit_position(pos, "target")
+            elif hit_stop:
+                await self.close(pos, pos.sl, "stoploss")
+            elif hit_target:
+                await self.close(pos, pos.target, "target")
 
-Rules you must follow:
-- Never trade within the first 15 minutes after market open (9:15–9:30 AM IST)
-- Avoid trades 30 minutes before major scheduled events (RBI, Budget, CPI)
-- Risk/reward ratio must be at least 1:1.5
-- Stop-loss must be based on recent support/resistance, not arbitrary
-- Be conservative — when in doubt, HOLD
+    async def exit_position(self, pos: Position, reason: str):
+        if pos.closing or pos.status != "open":
+            return
+        pos.closing = True
+        if not self.live:
+            await self.close(pos, self.last_price.get(pos.symbol, pos.entry), reason)
+            return
+        if pos.sl_order_id:
+            st = await self.broker.order(pos.sl_order_id)
+            if st.status == "COMPLETE":          # the stop already took us out
+                await self.close(pos, st.avg_price or pos.sl, "stoploss")
+                return
+            try:
+                await self.broker.cancel(pos.sl_order_id)
+            except Exception as e:
+                logger.warning(f"[{self.user_id}] stop cancel failed: {e}")
+                st = await self.broker.order(pos.sl_order_id)
+                if st.status == "COMPLETE":
+                    await self.close(pos, st.avg_price or pos.sl, "stoploss")
+                    return
+        try:
+            exit_id = await self.broker.exit_market(pos.symbol, opposite(pos.side), pos.qty, self.tag)
+        except Exception as e:
+            pos.closing = False
+            await self.step("warn", "EXIT", f"{pos.symbol}: EXIT ORDER FAILED ({e}). Close it in Kite now.")
+            await self.emit("exit_failed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "error": str(e)})
+            return
+        price = self.last_price.get(pos.symbol, pos.entry)
+        for _ in range(5):
+            st = await self.broker.order(exit_id)
+            if st.status == "COMPLETE":
+                price = st.avg_price or price
+                break
+            await asyncio.sleep(float(self.config["order_poll_seconds"]))
+        await self.close(pos, price, reason)
 
-Response format: Explain your reasoning in 3–5 sentences, then end with EXACTLY this JSON:
-{"action":"BUY|SELL|HOLD","entry":0.0,"target":0.0,"sl":0.0,"qty":1,"confidence":0,"reasoning":"one-line summary"}
+    async def close(self, pos: Position, price: float, reason: str):
+        if pos.status != "open":
+            return
+        pnl = trade_pnl(pos.side, pos.qty, pos.entry, price)
+        pos.status = "closed"
+        if not self.live:
+            self.risk.realised_pnl += pnl
+        self._mark_to_market()
+        await self._save("update_trade", pos.trade_id, status="closed", exit_price=price, exit_reason=reason, pnl=pnl)
+        await self.emit("trade_closed", {"trade_id": pos.trade_id, "symbol": pos.symbol, "exit": price, "reason": reason, "pnl": pnl})
+        await self.step("exec", "CLOSED", f"{pos.symbol} closed at ₹{price:,.2f} ({reason}): P&L ₹{pnl:,.2f}")
 
-Confidence scale: 0-100. Only recommend live trades above 70."""
+    async def reconcile(self):
+        """Live: notice stops that the broker filled."""
+        for pos in [p for p in self.positions if p.status == "open" and p.sl_order_id and not p.closing]:
+            try:
+                st = await self.broker.order(pos.sl_order_id)
+            except Exception as e:
+                logger.warning(f"[{self.user_id}] reconcile failed: {e}")
+                continue
+            if st.status == "COMPLETE":
+                await self.close(pos, st.avg_price or pos.sl, "stoploss")
+            elif st.status in ("CANCELLED", "REJECTED"):
+                await self.step("warn", "STOP", f"{pos.symbol}: the stop-loss order was {st.status.lower()}; closing the position.")
+                pos.sl_order_id = None
+                await self.exit_position(pos, "stop_lost")
+
+    async def squareoff(self):
+        """Close everything this agent opened. Positions you opened yourself in Kite are left alone."""
+        for sid in list(self.pending):
+            self.pending.pop(sid, None)
+            await self._save("update_signal", sid, status="expired", status_note="Square-off time")
+        for pos in list(self.positions):
+            if pos.status == "entry_placed":
+                for t in pos.tasks:
+                    t.cancel()
+                try:
+                    await self.broker.cancel(pos.entry_order_id)
+                except Exception:
+                    pass
+                st = await self.broker.order(pos.entry_order_id)
+                if st.filled_qty:
+                    pos.entry, pos.qty, pos.status = st.avg_price or pos.entry, st.filled_qty, "open"
+                else:
+                    await self.cancelled(pos, "Square-off time: unfilled entry cancelled")
+                    continue
+            if pos.status == "open":
+                await self.exit_position(pos, "squareoff")
+        await self.step("exec", "SQUAREOFF", "Square-off done.")
+
+    # ---------------------------------------------------------------- dashboard
+
+    def status(self) -> dict:
+        return {
+            "running": self.running,
+            "mode": self.config["trade_mode"],
+            "last_signal": self.last_signal,
+            "pending": [{**s, "age_seconds": int(_time.monotonic() - t)} for s, t in self.pending.values()],
+            "open_positions": [{"trade_id": p.trade_id, "symbol": p.symbol, "side": p.side, "qty": p.qty,
+                                "entry": p.entry, "sl": p.sl, "target": p.target, "status": p.status}
+                               for p in self.positions if p.active],
+            "pnl_today": round(self.risk.realised_pnl + self.risk.unrealised_pnl, 2),
+            "trades_today": sum(1 for p in self.positions if p.status in ("open", "closed")),
+        }

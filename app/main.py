@@ -1,61 +1,43 @@
 """
-TradeAgent SaaS — FastAPI Backend
-Claude × Kite Connect Agentic Trading Platform
-Run with: uvicorn app.main:app --host 0.0.0.0 --port 8000
+TradeAgent backend (FastAPI).
+Run with ONE process: uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 """
 
-import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, users, agents, billing, signals, alerts
-from app.services.agent_manager import AgentManager
-from app.services.websocket_hub import WebSocketHub
+from app.api import agents, alerts, auth, billing, signals, users
+from app.config import get_settings
 from app.models.database import init_db
+from app.security import user_id_from_token
+from app.state import agent_manager, ws_hub
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s — %(message)s"
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
 logger = logging.getLogger("tradeagent")
-
-agent_manager = AgentManager()
-ws_hub = WebSocketHub()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("TradeAgent starting up...")
+    get_settings()          # fails fast on a missing JWT_SECRET / ENCRYPTION_KEY
     await init_db()
     yield
-    logger.info("TradeAgent shutting down...")
     await agent_manager.stop_all()
 
 
-app = FastAPI(
-    title="TradeAgent API",
-    description="LLM-agentic trading — Claude × Kite Connect",
-    version="1.0.0",
-    lifespan=lifespan,
-)
+app = FastAPI(title="TradeAgent API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://stockbot.madcapmedia.in",
-        "https://www.stockbot.madcapmedia.in",
-        "http://localhost:3000",
-        "http://localhost:3001",
-    ],
+    allow_origins=get_settings().cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-# ── Routers ────────────────────────────────────────────────
 app.include_router(auth.router,    prefix="/api/auth",    tags=["Auth"])
 app.include_router(users.router,   prefix="/api/users",   tags=["Users"])
 app.include_router(agents.router,  prefix="/api/agents",  tags=["Agents"])
@@ -64,35 +46,41 @@ app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(alerts.router,  prefix="/api/alerts",  tags=["Alerts"])
 
 
-# ── WebSocket ──────────────────────────────────────────────
 @app.websocket("/ws/{user_id}")
 async def websocket_endpoint(websocket: WebSocket, user_id: str):
+    """Live updates. The dashboard connects to /ws/{user_id}?token=<login token>."""
+    if user_id_from_token(websocket.query_params.get("token")) != user_id:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
     await ws_hub.connect(user_id, websocket)
     try:
         while True:
-            data = await websocket.receive_text()
-            msg = json.loads(data)
-            if msg.get("action") == "start_agent":
-                await agent_manager.start_agent(user_id, ws_hub)
-            elif msg.get("action") == "stop_agent":
+            try:
+                msg = json.loads(await websocket.receive_text())
+            except (ValueError, TypeError):
+                continue
+            action = msg.get("action") if isinstance(msg, dict) else None
+            if action == "start_agent":
+                try:
+                    await agent_manager.start_agent(user_id)
+                except ValueError as e:
+                    await ws_hub.send(user_id, {"event": "agent_error", "data": {"message": str(e)}})
+            elif action == "stop_agent":
                 await agent_manager.stop_agent(user_id)
-            elif msg.get("action") == "approve_signal":
-                agent_manager.approve_signal(user_id)
+            elif action == "approve_signal":
+                ok, message = await agent_manager.approve(user_id, msg.get("signal_id"))
+                await ws_hub.send(user_id, {"event": "approval_result", "data": {"ok": ok, "message": message}})
+            elif action == "reject_signal" and msg.get("signal_id"):
+                await agent_manager.reject(user_id, msg["signal_id"])
     except WebSocketDisconnect:
         ws_hub.disconnect(user_id)
-        logger.info(f"User {user_id} disconnected")
 
 
-# ── Health check ───────────────────────────────────────────
 @app.get("/health")
 async def health():
-    return {
-        "status": "ok",
-        "app": "TradeAgent API",
-        "active_agents": agent_manager.count(),
-    }
+    return {"status": "ok", "app": "TradeAgent API", "active_agents": agent_manager.count()}
 
 
 @app.get("/")
 async def root():
-    return {"message": "TradeAgent API is running. Visit /docs for API reference."}
+    return {"message": "TradeAgent API is running."}

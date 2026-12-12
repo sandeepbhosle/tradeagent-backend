@@ -1,37 +1,23 @@
-import os
-import uuid
 import logging
-from datetime import datetime, timedelta
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, EmailStr
-from passlib.context import CryptContext
-from jose import jwt
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models.database import User, count_users, get_session
+from app.security import current_user, hash_password, make_token, verify_password
 
 logger = logging.getLogger("tradeagent.auth")
 router = APIRouter()
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-JWT_SECRET    = os.getenv("JWT_SECRET", "changeme-use-strong-secret-in-production")
-JWT_ALGORITHM = "HS256"
-JWT_EXPIRE_H  = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
-
-# In-memory user store — replace with DB in production
-_users: dict = {}
-
-
-def make_token(user_id: str, email: str, plan: str) -> str:
-    exp = datetime.utcnow() + timedelta(hours=JWT_EXPIRE_H)
-    return jwt.encode(
-        {"sub": user_id, "email": email, "plan": plan, "exp": exp},
-        JWT_SECRET, algorithm=JWT_ALGORITHM
-    )
 
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    name: str
-    plan: str = "free"
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=10, max_length=200)
+    name: str = Field(default="", max_length=100)
+    plan: str = "free"   # kept for the dashboard's request shape; ignored
 
 
 class LoginRequest(BaseModel):
@@ -39,28 +25,33 @@ class LoginRequest(BaseModel):
     password: str
 
 
+def _reply(user: User) -> dict:
+    return {"token": make_token(user), "plan": user.plan, "user_id": user.id, "name": user.name}
+
+
 @router.post("/register")
-async def register(req: RegisterRequest):
-    if req.email in _users:
+async def register(req: RegisterRequest, session: AsyncSession = Depends(get_session)):
+    email = req.email.strip().lower()
+    # One account per server: the owner signs up once, then sign-up closes (unless ALLOW_SIGNUP=1).
+    if await count_users(session) and not get_settings().allow_signup:
+        raise HTTPException(status_code=403, detail="Sign-up is closed on this server")
+    if (await session.execute(select(User).where(User.email == email))).scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
-    user_id = str(uuid.uuid4())
-    _users[req.email] = {
-        "id": user_id,
-        "email": req.email,
-        "name": req.name,
-        "hashed_password": pwd_context.hash(req.password),
-        "plan": req.plan,
-        "created_at": datetime.utcnow().isoformat(),
-    }
-    token = make_token(user_id, req.email, req.plan)
-    logger.info(f"New user registered: {req.email} plan={req.plan}")
-    return {"token": token, "plan": req.plan, "user_id": user_id, "name": req.name}
+    user = User(email=email, name=req.name.strip(), hashed_password=hash_password(req.password), plan="owner")
+    session.add(user)
+    await session.commit()
+    logger.info("Account created")
+    return _reply(user)
 
 
 @router.post("/login")
-async def login(req: LoginRequest):
-    user = _users.get(req.email)
-    if not user or not pwd_context.verify(req.password, user["hashed_password"]):
+async def login(req: LoginRequest, session: AsyncSession = Depends(get_session)):
+    user = (await session.execute(select(User).where(User.email == req.email.strip().lower()))).scalar_one_or_none()
+    if not user or not user.is_active or not verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = make_token(user["id"], req.email, user["plan"])
-    return {"token": token, "plan": user["plan"], "user_id": user["id"], "name": user["name"]}
+    return _reply(user)
+
+
+@router.get("/me")
+async def me(user: User = Depends(current_user)):
+    return {"user_id": user.id, "email": user.email, "name": user.name, "plan": user.plan}
