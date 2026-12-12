@@ -45,9 +45,10 @@ function toast(msg, kind = "") {
   setTimeout(() => t.remove(), 4500);
 }
 const TYPE_COLORS = { home: "#8a7cf7", approvals: "#e0b341", positions: "#5aa9e6", risk: "#ef5d5d", audit: "#999",
-  strategy: "#a99cff", backtest: "#e08a41", signal: "#e0b341", trade: "#4fbf7f", symbol: "#5aa9e6", day: "#c678dd" };
-const FOLDERS = ["Days", "Trades", "Signals", "Stocks", "Strategies", "Backtests"];
-const PINNED = ["home", "approvals", "positions", "risk", "audit", "settings"];
+  strategy: "#a99cff", backtest: "#e08a41", signal: "#e0b341", trade: "#4fbf7f", symbol: "#5aa9e6", day: "#c678dd",
+  us: "#3fb6a8", us_plan: "#3fb6a8", us_backtest: "#e08a41", remittances: "#b0b36a" };
+const FOLDERS = ["Days", "Trades", "Signals", "Stocks", "Strategies", "Backtests", "US plans", "US backtests"];
+const PINNED = ["home", "approvals", "positions", "risk", "us", "remittances", "audit", "settings"];
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -271,6 +272,16 @@ function section(sec) {
           h("button", { class: "btn", on: { click: () => decide("reject", a.id) } }, "Reject"),
           a.id ? il(`signal/${a.id}`, "Open signal") : null)));
     }
+  } else if (sec.kind === "us_plan") {
+    const waiting = sec.status === "awaiting_approval";
+    out.push(h("div", { class: `callout${sec.status === "blocked" || sec.status === "failed" ? " danger" : ""}` },
+      waiting ? `Orders go in as market-on-close about 20 minutes before the ${sec.session_date} close (${sec.mode}) if you approve.`
+        : sec.note || sec.status));
+    if (waiting || sec.status === "approved") {
+      out.push(h("div", { class: "actions" },
+        waiting ? h("button", { class: "btn good", on: { click: () => usDecide("approve", sec.id) } }, "Approve plan") : null,
+        h("button", { class: "btn", on: { click: () => usDecide("reject", sec.id) } }, waiting ? "Reject" : "Cancel (reject)")));
+    }
   } else if (sec.kind === "kill") {
     const halted = S.notes.get("risk")?.props.Halted === "YES";
     out.push(h("div", { class: `callout${halted ? " danger" : ""}` }, halted
@@ -293,6 +304,13 @@ async function decide(what, id) {
   try {
     const r = await api(`/api/agents/${what}/${S.uid}`, { method: "POST", body: JSON.stringify({ signal_id: id }) });
     toast(r.message || (what === "approve" ? "Approved" : "Rejected"), "good");
+  } catch (err) { toast(err.message, "bad"); }
+  refresh();
+}
+async function usDecide(what, id) {
+  try {
+    const r = await api(`/api/us/plans/${S.uid}/${encodeURIComponent(id)}/${what}`, { method: "POST", body: "{}" });
+    toast(r.message || (what === "approve" ? "Plan approved" : "Plan rejected"), "good");
   } catch (err) { toast(err.message, "bad"); }
   refresh();
 }

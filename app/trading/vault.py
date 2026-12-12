@@ -138,6 +138,8 @@ async def build(user_id: str, agent_status: dict, risk_status: dict) -> list[dic
     for b in backtests:
         res = json.loads(b.result_json)
         req = json.loads(b.request_json or "{}")
+        if req.get("market") == "US":
+            continue                                   # shown by the US notes
         h = b.params_hash or res.get("params_hash") or "unknown"
         params = (res.get("config") or {}).get("params", {})
         snid = strategy_note(h, params, res.get("symbols", []))
@@ -244,6 +246,10 @@ async def build(user_id: str, agent_status: dict, risk_status: dict) -> list[dic
          {"heading": "Honest note", "kind": "text",
           "text": "Results here are after estimated charges. Paper fills are simulated. Past results, including "
                   "backtests, do not predict future results."}])
+    from app.us.notes import build_us
+    us_notes, us_home = await build_us(user_id, link, _note, _when)
+    home["props"].update(us_home)
+    notes += us_notes
     notes.append(home)
     notes.append(_note("approvals", "approvals", "", f"Approvals ({len(approvals)})", {},
                        [{"heading": "Waiting for you", "kind": "approvals", "items": approvals}]))
@@ -320,6 +326,9 @@ def to_markdown(note: dict, notes_by_id: dict) -> str:
                     for a in sec["items"]] or ["- (none)"]
         elif kind == "kill":
             out.append("Use the dashboard or POST /api/risk/kill to halt trading.")
+        elif kind == "us_plan":
+            out.append(f"Status: {sec['status'].replace('_', ' ')}. {sec.get('note', '')} "
+                       "Approve or reject in the dashboard.")
         out.append("")
     return "\n".join(out)
 

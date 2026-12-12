@@ -124,6 +124,82 @@ class AuditEvent(Base):
     created_at   = Column(DateTime, nullable=False)
 
 
+# ---- Stage A: US ETF portfolio through IBKR ---------------------------------------------------
+
+class UsSettings(Base):
+    """US portfolio settings (kept apart from the India settings so saving one never wipes the other)."""
+    __tablename__ = "us_settings"
+    user_id       = Column(String, primary_key=True)
+    settings_json = Column(Text)
+    updated_at    = Column(DateTime, default=utcnow)
+
+
+class UsPlan(Base):
+    """One plan per trading session: target weights and orders, made after a close, placed at the next close."""
+    __tablename__ = "us_plans"
+    id            = Column(String, primary_key=True, default=new_id)
+    user_id       = Column(String, nullable=False, index=True)
+    mode          = Column(String)          # paper / live
+    account       = Column(String)
+    bar_date      = Column(String)          # the close the signal was computed on (New York date)
+    session_date  = Column(String, index=True)  # the close the orders go into
+    full_rebalance = Column(Boolean, default=False)
+    status        = Column(String, default="awaiting_approval")
+    # awaiting_approval / approved / rejected / expired / placing / placed / done / failed / no_trades / blocked
+    nav           = Column(Float)
+    cash          = Column(Float)
+    params_hash   = Column(String)
+    plan_json     = Column(Text)            # weights, reasons, prices, orders, guard results
+    note          = Column(Text)
+    approved_at   = Column(DateTime)
+    created_at    = Column(DateTime, default=utcnow)
+
+
+class UsOrder(Base):
+    __tablename__ = "us_orders"
+    id            = Column(String, primary_key=True, default=new_id)
+    user_id       = Column(String, nullable=False, index=True)
+    plan_id       = Column(String, index=True)
+    ref           = Column(String, unique=True)    # orderRef sent to IBKR; unique stops double placement
+    symbol        = Column(String)
+    side          = Column(String)
+    qty           = Column(Integer)
+    broker_order_id = Column(Integer)
+    status        = Column(String)
+    filled        = Column(Integer, default=0)
+    avg_price     = Column(Float)
+    commission    = Column(Float)
+    placed_at     = Column(DateTime, default=utcnow)
+    updated_at    = Column(DateTime, default=utcnow)
+
+
+class UsNav(Base):
+    __tablename__ = "us_nav"
+    id            = Column(String, primary_key=True, default=new_id)
+    user_id       = Column(String, nullable=False, index=True)
+    date          = Column(String, index=True)
+    mode          = Column(String)
+    account       = Column(String)
+    nav           = Column(Float)
+    cash          = Column(Float)
+    positions_json = Column(Text)
+    created_at    = Column(DateTime, default=utcnow)
+
+
+class Remittance(Base):
+    """Money sent abroad under LRS, typed in by you from your bank's advice. Indian financial year Apr-Mar."""
+    __tablename__ = "remittances"
+    id            = Column(String, primary_key=True, default=new_id)
+    user_id       = Column(String, nullable=False, index=True)
+    date          = Column(String)          # YYYY-MM-DD
+    amount_usd    = Column(Float)
+    amount_inr    = Column(Float)
+    fy            = Column(String, index=True)   # e.g. 2026-27
+    bank          = Column(String)
+    note          = Column(Text)
+    created_at    = Column(DateTime, default=utcnow)
+
+
 def _ensure_engine():
     global _engine, _sessionmaker
     if _engine is None:

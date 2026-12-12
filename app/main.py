@@ -15,21 +15,37 @@ from pathlib import Path
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import agents, alerts, auth, billing, research, risk, signals, users, vault
+from app.api import agents, alerts, auth, billing, research, risk, signals, us, users, vault
 from app.config import get_settings
 from app.models.database import init_db
 from app.security import user_id_from_token
-from app.state import agent_manager, ws_hub
+from app.state import agent_manager, us_service, ws_hub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
 logger = logging.getLogger("tradeagent")
+
+
+async def _start_us_loops():
+    """Restart the US portfolio loop for everyone who had it switched on."""
+    import json as _json
+
+    from sqlalchemy import select
+
+    from app.models.database import UsSettings, session_factory
+    async with session_factory()() as s:
+        rows = (await s.execute(select(UsSettings))).scalars().all()
+    for row in rows:
+        if _json.loads(row.settings_json or "{}").get("us_enabled"):
+            us_service.start(row.user_id)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_settings()          # fails fast on a missing JWT_SECRET / ENCRYPTION_KEY
     await init_db()
+    await _start_us_loops()
     yield
+    await us_service.stop_all()
     await agent_manager.stop_all()
 
 
@@ -52,6 +68,7 @@ app.include_router(alerts.router,  prefix="/api/alerts",  tags=["Alerts"])
 app.include_router(research.router, prefix="/api",        tags=["Backtest and journal"])
 app.include_router(risk.router,     prefix="/api",        tags=["Risk and audit"])
 app.include_router(vault.router,    prefix="/api",        tags=["Notes and vault"])
+app.include_router(us.router,       prefix="/api/us",     tags=["US portfolio (IBKR)"])
 
 UI_DIR = Path(__file__).parent / "ui"
 app.mount("/ui", StaticFiles(directory=UI_DIR, html=True), name="ui")

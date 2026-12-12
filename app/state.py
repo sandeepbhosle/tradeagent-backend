@@ -8,3 +8,7 @@ from app.services.websocket_hub import WebSocketHub
 
 ws_hub = WebSocketHub()
 agent_manager = AgentManager(ws_hub)
+
+from app.us.runner import UsService  # noqa: E402
+
+us_service = UsService(notify=ws_hub.send)
